@@ -7,6 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SocialUrlNormalizerTest {
+    @Test
+    fun extractsUrlFromDescriptionAndPreservesQueryParameters() {
+        val text = "Título del video\nDescripción: mira esto https://example.com/watch?v=abc123&t=42s (compartido)"
+        val urls = SocialUrlNormalizer.extractAllHttpUrls(text)
+        assertEquals(listOf("https://example.com/watch?v=abc123&t=42s"), urls)
+    }
 
     @Test
     fun normalizesInstagramAndStripsTrackingParams() {

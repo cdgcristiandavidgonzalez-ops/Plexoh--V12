@@ -121,11 +121,34 @@ class ShareDownloadActivity : ComponentActivity() {
     private var uiState by mutableStateOf<ShareDialogUiState>(ShareDialogUiState.Hidden)
     private var saveAsDefault by mutableStateOf(false)
     private var isSubmitting by mutableStateOf(false)
+    private var handledIntentKey: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        processSharedIntent(intent)
+    }
 
-        val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handledIntentKey = null
+        recreate()
+    }
+
+    private fun processSharedIntent(intent: Intent?) {
+        val intentKey = intent?.let {
+            "${it.action.orEmpty()}|${it.data}|${it.getStringExtra(Intent.EXTRA_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY).orEmpty()}"
+        } ?: "empty"
+        if (intentKey == handledIntentKey) return
+        handledIntentKey = intentKey
+
+        val sharedText = buildString {
+            append(intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+            append('\n')
+            append(intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty())
+            append('\n')
+            append(intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)?.toString().orEmpty())
+        }.trim()
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
             ?.trim()
             ?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }

@@ -21,7 +21,7 @@ object SocialUrlNormalizer {
 
     private val DEDUP_STRIP_PARAMS = TRACKING_QUERY_PARAMS + setOf("t", "time_continue", "start")
 
-    private val URL_EXTRACT_REGEX = Regex("""https?://[^\s<>"'\]\)]+""", RegexOption.IGNORE_CASE)
+    private val URL_EXTRACT_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val YOUTUBE_PATH_ID_REGEX = Regex("""^/(?:shorts|live|embed|v)/([^/?#]+)""", RegexOption.IGNORE_CASE)
     private val INSTAGRAM_POST_REGEX = Regex("""^/(?:reel|reels|p|tv)/([^/?#]+)""", RegexOption.IGNORE_CASE)
     private val INSTAGRAM_STORY_REGEX = Regex("""^/stories/[^/?#]+/(\d+)""", RegexOption.IGNORE_CASE)
@@ -267,10 +267,15 @@ object SocialUrlNormalizer {
         if (rawText.isBlank()) return emptyList()
         return URL_EXTRACT_REGEX.findAll(rawText)
             .map { match ->
-                match.value.trimEnd('.', ',', ';', ')', ']', '!')
+                match.value.trimEnd('.', ',', ';', ':', '!', ')', ']', '}')
             }
             .map(::normalize)
-            .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            .filter { url ->
+                val uri = runCatching { URI(url) }.getOrNull()
+                (uri?.scheme.equals("http", ignoreCase = true) ||
+                    uri?.scheme.equals("https", ignoreCase = true)) &&
+                    !uri?.host.isNullOrBlank()
+            }
             .filter { getNonDownloadableReason(it) == null }
             .distinctBy { extractCanonicalMediaKey(it) ?: normalizeForDeduplication(it) }
             .toList()

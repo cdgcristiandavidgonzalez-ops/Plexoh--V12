@@ -654,13 +654,17 @@ class HomeViewModel @Inject constructor(
     fun isUrlOrDomain(raw: String): Boolean {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return false
+        if (extractHttpUrl(trimmed) != null) return true
         if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) return true
         return !trimmed.contains(' ') && trimmed.contains('.') && !trimmed.startsWith('.') && !trimmed.endsWith('.')
     }
 
     private fun normalizeCandidateUrl(raw: String): String {
         val trimmed = raw.trim()
-        return if (trimmed.isBlank()) "" else if (trimmed.startsWith("http", true)) trimmed else "https://$trimmed"
+        if (trimmed.isBlank()) return ""
+        val extracted = extractHttpUrl(trimmed)
+        if (extracted != null) return extracted
+        return if (trimmed.startsWith("http", true)) trimmed else "https://$trimmed"
     }
 
     private fun extractHttpUrl(rawText: String?): String? {

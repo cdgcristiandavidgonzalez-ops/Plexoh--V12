@@ -68,6 +68,21 @@ class CaptureQueueRepository @Inject constructor(
     private val socialExtractionMutex = Mutex()
     @Volatile
     private var lastSocialExtractionAtMillis = 0L
+    private val analysisAttempts = mutableMapOf<String, Int>()
+
+    init {
+        scope.launch {
+            capturedLinkDao.getAllSnapshot()
+                .filter { entity ->
+                    entity.status == "PENDING" &&
+                        entity.analysisStatus in setOf("PENDING", "FAILED", "ANALYZING")
+                }
+                .take(20)
+                .forEach { entity ->
+                    launchLinkAnalysis(entity.id, entity.normalizedUrl, entity.platform)
+                }
+        }
+    }
 
     private val _socialDetectionEvents = MutableSharedFlow<MediaMetadata>()
     val socialDetectionEvents: SharedFlow<MediaMetadata> = _socialDetectionEvents.asSharedFlow()
@@ -242,6 +257,22 @@ class CaptureQueueRepository @Inject constructor(
         scope.launch {
             analysisSemaphore.withPermit {
                 capturedLinkDao.markAnalyzing(id)
+                val attempt = synchronized(analysisAttempts) {
+                    if ((analysisAttempts[id] ?: 0) >= MAX_ANALYSIS_ATTEMPTS) {
+                        -1
+                    } else {
+                    val next = (analysisAttempts[id] ?: 0) + 1
+                    analysisAttempts[id] = next
+                    next
+                    }
+                }
+                if (attempt == -1) {
+                    capturedLinkDao.updateAnalysisFailure(
+                        id = id,
+                        error = "Análisis agotado después de $MAX_ANALYSIS_ATTEMPTS intentos"
+                    )
+                    return@launch
+                }
                 val runExtract: suspend () -> Result<MediaMetadata> = {
                     withTimeoutOrNull(35_000L) {
                         mediaExtractorEngine.extractMetadata(normalizedUrl)
@@ -265,6 +296,9 @@ class CaptureQueueRepository @Inject constructor(
                     }
                 }
                 result.onSuccess { metadata ->
+                    synchronized(analysisAttempts) {
+                        analysisAttempts.remove(id)
+                    }
                     val maxQuality = resolveMaxQualityLabel(metadata)
                     val encodedOptions = encodeQualitiesJson(metadata.videoOptions)
                     capturedLinkDao.updateAnalysisResult(
@@ -278,9 +312,16 @@ class CaptureQueueRepository @Inject constructor(
                     )
                     _socialDetectionEvents.emit(metadata)
                 }.onFailure { err ->
+                    val exhausted = synchronized(analysisAttempts) {
+                        (analysisAttempts[id] ?: attempt) >= MAX_ANALYSIS_ATTEMPTS
+                    }
                     capturedLinkDao.updateAnalysisFailure(
                         id = id,
-                        error = err.message ?: "No se pudieron obtener metadatos"
+                        error = if (exhausted) {
+                            "Análisis agotado después de $MAX_ANALYSIS_ATTEMPTS intentos: ${err.message ?: "No se pudieron obtener metadatos"}"
+                        } else {
+                            err.message ?: "No se pudieron obtener metadatos"
+                        }
                     )
                 }
             }
@@ -479,6 +520,7 @@ class CaptureQueueRepository @Inject constructor(
 
     private companion object {
         const val META_EXTRACTION_COOLDOWN_MS = 3_800L
+        const val MAX_ANALYSIS_ATTEMPTS = 3
         val DIGITS_REGEX = Regex("""\d+""")
     }
 }

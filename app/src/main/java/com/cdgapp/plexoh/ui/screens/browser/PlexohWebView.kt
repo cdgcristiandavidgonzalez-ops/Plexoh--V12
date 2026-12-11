@@ -450,9 +450,14 @@ fun PlexohWebView(
                     ) {
                         super.onReceivedError(view, request, error)
                         if (request?.isForMainFrame == true) {
+                            val classification = if (error?.errorCode == -6) {
+                                "conexión remota rechazada"
+                            } else {
+                                "error de carga WebView"
+                            }
                             DiagnosticLogger.record(
                                 "WebView",
-                                "Error de carga (${error?.errorCode ?: -1}) en ${request.url}: ${error?.description ?: "desconocido"}"
+                                "$classification (${error?.errorCode ?: -1}) en ${request.url}: ${error?.description ?: \"desconocido\"}"
                             )
                         }
                     }
