@@ -414,7 +414,7 @@ class NewPipeMediaEngine @Inject constructor(
             if (!snifferDirectAudio.isNullOrBlank()) {
                 audioUrlCache[cleanUrl] = CachedAudioUrl(snifferDirectAudio)
                 pruneAudioUrlCache()
-                return@runCatchingPreserveCancellation
+                return@runCatchingPreserveCancellation snifferDirectAudio
             }
 
             // Nivel 3: yt-dlp fallback (usando cookies si están disponibles)
