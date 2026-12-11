@@ -74,7 +74,7 @@ class RealStreamSnifferEngine @Inject constructor(
         headers: Map<String, String>,
         sourceTitle: String?
     ): DetectedStream? {
-        val streamUrl = stripTransientRangeParams(url)
+        val streamUrl = stripTrackingAndRangeParams(url)
         val dedupeKey = normalizeUrl(url)
         if (streamUrl.isBlank() || dedupeKey in knownHlsVariantUrls ||
             isFilteredSegment(streamUrl, mimeType)
@@ -409,14 +409,16 @@ class RealStreamSnifferEngine @Inject constructor(
         }
     }
 
-    private fun stripTransientRangeParams(rawUrl: String): String {
+    private fun stripTrackingAndRangeParams(rawUrl: String): String {
         val clean = rawUrl.trim().substringBefore('#')
         val qIdx = clean.indexOf('?')
         if (qIdx < 0) return clean
         val base = clean.substring(0, qIdx)
         val retained = clean.substring(qIdx + 1).split('&').filter { param ->
             val key = param.substringBefore('=').lowercase()
-            key != "range" && key != "bytestart" && key != "byteend"
+            !key.startsWith("__cft__") &&
+                key !in TRACKING_AND_RANGE_PARAMETERS &&
+                !key.startsWith("utm_")
         }
         return if (retained.isEmpty()) base else "$base?${retained.joinToString("&")}"
     }
