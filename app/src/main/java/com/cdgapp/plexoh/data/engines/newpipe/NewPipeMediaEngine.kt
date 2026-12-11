@@ -979,7 +979,7 @@ class NewPipeMediaEngine @Inject constructor(
                 .filterIsInstance<CommentsInfoItem>()
                 .take(40)
                 .mapIndexed { idx, item ->
-                    val rawText = item.commentText?.content.orEmpty()
+                    val rawText = item.commentText?.content().orEmpty()
                     val cleanText = stripHtmlText(rawText)
                     val likeText = item.textualLikeCount?.takeIf { it.isNotBlank() }
                         ?: item.likeCount.takeIf { it > 0 }?.toString()
@@ -1179,7 +1179,7 @@ class NewPipeMediaEngine @Inject constructor(
                 YouTubeChapter(title = title, startSeconds = seg.startTimeSeconds.coerceAtLeast(0))
             }
         val descriptionText = info.description?.let { desc ->
-            if (desc.type == Description.HTML) stripHtmlText(desc.content) else desc.content.orEmpty()
+            if (desc.type() == Description.Type.HTML) stripHtmlText(desc.content()) else desc.content().orEmpty()
         }.orEmpty()
         val related = mapHubItems(
             info.relatedItems.orEmpty().filterIsInstance<StreamInfoItem>(),

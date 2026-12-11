@@ -126,7 +126,7 @@ import kotlinx.coroutines.withContext
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
-internal interface MediaPlayerEngineEntryPoint {
+interface MediaPlayerEngineEntryPoint {
     fun newPipeMediaEngine(): NewPipeMediaEngine
 }
 
