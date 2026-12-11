@@ -188,7 +188,7 @@ class RealStreamSnifferEngine @Inject constructor(
     ): DetectedStream? {
         val raw = url.trim()
         if (!raw.startsWith("http://", true) && !raw.startsWith("https://", true)) return null
-        val streamUrl = stripTransientRangeParams(raw)
+        val streamUrl = stripTrackingAndRangeParams(raw)
         val dedupeKey = normalizeUrl(raw)
         if (streamUrl.isBlank() || dedupeKey in knownHlsVariantUrls ||
             isFilteredSegment(streamUrl, mimeType)
