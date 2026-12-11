@@ -35,7 +35,7 @@ class ShareCaptureActivity : ComponentActivity() {
 
     private fun processIntent(intent: Intent?) {
         val intentKey = intent?.let {
-            "${it.action.orEmpty()}|${it.data}|${it.getStringExtra(Intent.EXTRA_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY).orEmpty()}"
+            "${it.action.orEmpty()}|${it.data}|${it.getStringExtra(Intent.EXTRA_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)?.toString().orEmpty()}"
         } ?: "empty"
         if (intentKey == handledIntentKey) return
         handledIntentKey = intentKey
