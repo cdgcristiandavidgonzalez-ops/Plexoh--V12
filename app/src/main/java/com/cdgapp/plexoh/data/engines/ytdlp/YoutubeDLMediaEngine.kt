@@ -81,7 +81,7 @@ class YoutubeDLMediaEngine @Inject constructor(
 
     override suspend fun updateEngine(): Result<String> = withContext(Dispatchers.IO) {
         _engineStatus.update { it.copy(isUpdating = true) }
-        runCatching {
+        try {
             val (status, newVer) = ytDlpInitializer.updateNow()
             _engineStatus.update {
                 it.copy(
@@ -90,13 +90,23 @@ class YoutubeDLMediaEngine @Inject constructor(
                     lastUpdatedLabel = if (status == YoutubeDL.UpdateStatus.DONE) "Actualizado" else it.lastUpdatedLabel
                 )
             }
-            "Actualizado a $newVer"
-        }.onFailure { err ->
+            Result.success("Actualizado a $newVer")
+        } catch (cancelled: CancellationException) {
+            _engineStatus.update { it.copy(isUpdating = false) }
+            throw cancelled
+        } catch (err: Exception) {
             _engineStatus.update { it.copy(isUpdating = false, lastResultMessage = err.message) }
+            Result.failure(err)
         }
     }
 
-    override suspend fun extractMetadata(url: String): Result<MediaMetadata> = withContext(Dispatchers.IO) {
+    override suspend fun extractMetadata(url: String): Result<MediaMetadata> =
+        extractMetadata(url, emptyMap())
+
+    override suspend fun extractMetadata(
+        url: String,
+        requestHeaders: Map<String, String>
+    ): Result<MediaMetadata> = withContext(Dispatchers.IO) {
         val trimmed = SocialUrlNormalizer.normalize(url)
         if (!trimmed.startsWith("ytsearch", ignoreCase = true) &&
             !trimmed.startsWith("ytmsearch", ignoreCase = true)
@@ -115,7 +125,7 @@ class YoutubeDLMediaEngine @Inject constructor(
             val isInstagram = YtDlpDownloadPolicy.isInstagramUrl(trimmed)
             try {
                 try {
-                    Result.success(executeMetadataRequest(trimmed, cookieFile))
+                    Result.success(executeMetadataRequest(trimmed, cookieFile, requestHeaders))
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
@@ -127,7 +137,7 @@ class YoutubeDLMediaEngine @Inject constructor(
                         delay(1_200L)
                         currentCoroutineContext().ensureActive()
                         try {
-                            recovered = executeMetadataRequest(trimmed, cookieFile)
+                            recovered = executeMetadataRequest(trimmed, cookieFile, requestHeaders)
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (retryError: Exception) {
@@ -139,7 +149,12 @@ class YoutubeDLMediaEngine @Inject constructor(
                     if (recovered == null && !isYouTube && YtDlpDownloadPolicy.isHttp403Error(latestError.message)) {
                         DiagnosticLogger.record("yt-dlp", "HTTP 403 en extracción; reintentando con cabeceras reforzadas", latestError)
                         try {
-                            recovered = executeMetadataRequest(trimmed, cookieFile, reinforcedHeaders = true)
+                            recovered = executeMetadataRequest(
+                                trimmed,
+                                cookieFile,
+                                requestHeaders,
+                                reinforcedHeaders = true
+                            )
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (forbiddenError: Exception) {
@@ -160,6 +175,7 @@ class YoutubeDLMediaEngine @Inject constructor(
                             recovered = executeMetadataRequest(
                                 trimmed,
                                 cookieFile = null,
+                                requestHeaders = requestHeaders,
                                 reinforcedHeaders = !isYouTube && YtDlpDownloadPolicy.isHttp403Error(latestError.message)
                             )
                         } catch (ce: CancellationException) {
@@ -177,6 +193,7 @@ class YoutubeDLMediaEngine @Inject constructor(
                                 recovered = executeMetadataRequest(
                                     trimmed,
                                     cookieFile = null,
+                                    requestHeaders = requestHeaders,
                                     youtubePlayerClients = clientProfile
                                 )
                                 break
@@ -231,6 +248,7 @@ class YoutubeDLMediaEngine @Inject constructor(
     private suspend fun executeMetadataRequest(
         url: String,
         cookieFile: File?,
+        requestHeaders: Map<String, String> = emptyMap(),
         reinforcedHeaders: Boolean = false,
         youtubePlayerClients: String? = null
     ): MediaMetadata {
@@ -244,14 +262,14 @@ class YoutubeDLMediaEngine @Inject constructor(
             applyPlatformOptions(
                 this,
                 url,
-                emptyMap(),
+                requestHeaders,
                 hasAuthenticatedCookies = cookieFile != null,
                 reinforcedHeaders = reinforcedHeaders,
                 youtubePlayerClients = youtubePlayerClients
             )
         }
         val stdout = executeCancellableMetadataCommand(req)
-        return mapPrintedInfoToMetadata(url, stdout)
+        return mapPrintedInfoToMetadata(url, stdout).copy(playbackHeaders = requestHeaders)
     }
 
     suspend fun extractFlatPlaylist(

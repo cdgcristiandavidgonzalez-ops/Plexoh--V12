@@ -30,7 +30,7 @@ data class PlexohSettingsState(
     val wifiOnlyDownloads: Boolean = false,
     val youtubeEngine: YouTubeEnginePreference = YouTubeEnginePreference.NEWPIPE,
     val videoPlayerEngine: VideoPlayerEngine = VideoPlayerEngine.AUTO,
-    val ytdlpChannel: String = "STABLE",
+    val ytdlpChannel: String = "NIGHTLY",
     val updateCheckInterval: UpdateCheckInterval = UpdateCheckInterval.DAYS_7,
     val lastUpdateCheckMillis: Long = 0L,
     val showClipboardCardOnHome: Boolean = true,
@@ -85,6 +85,7 @@ class PlexohPreferences @Inject constructor(
     fun setSnifferFilter(filter: SnifferFilterConfig) = update {
         prefs.edit()
             .putString(KEY_SNIFFER_TYPE, filter.mediaType.name)
+            .putString(KEY_SNIFFER_AUDIO_FORMAT, filter.audioFormat.name)
             .putString(KEY_SNIFFER_QUALITY, filter.minQuality.name)
             .putString(KEY_SNIFFER_MIN_DURATION, filter.minDuration.name)
             .putBoolean(KEY_SNIFFER_HIDE_AUDIO_HLS, filter.hideAudioOnlyHls)
@@ -298,7 +299,7 @@ class PlexohPreferences @Inject constructor(
         if (obj.has("wifiOnlyDownloads")) setWifiOnlyDownloads(obj.optBoolean("wifiOnlyDownloads", false))
         enumOrDefaultOrNull<YouTubeEnginePreference>(obj.optString("youtubeEngine"))?.let(::setYouTubeEngine)
         enumOrDefaultOrNull<VideoPlayerEngine>(obj.optString("videoPlayerEngine"))?.let(::setVideoPlayerEngine)
-        if (obj.has("ytdlpChannel")) setYtdlpChannel(obj.optString("ytdlpChannel", "STABLE"))
+        if (obj.has("ytdlpChannel")) setYtdlpChannel(obj.optString("ytdlpChannel", "NIGHTLY"))
         enumOrDefaultOrNull<UpdateCheckInterval>(obj.optString("updateCheckInterval"))?.let(::setUpdateCheckInterval)
         if (obj.has("showClipboardCardOnHome")) setShowClipboardCardOnHome(obj.optBoolean("showClipboardCardOnHome", true))
         if (obj.has("showShortcutsOnHome")) setShowShortcutsOnHome(obj.optBoolean("showShortcutsOnHome", true))
@@ -326,6 +327,8 @@ class PlexohPreferences @Inject constructor(
         val ua = enumOrDefault(prefs.getString(KEY_USER_AGENT_MODE, null), UserAgentMode.MOBILE)
         val snifferType =
             enumOrDefault(prefs.getString(KEY_SNIFFER_TYPE, null), SnifferMediaTypeFilter.ALL)
+        val snifferAudioFormat =
+            enumOrDefault(prefs.getString(KEY_SNIFFER_AUDIO_FORMAT, null), SnifferAudioFormatFilter.ALL)
         val snifferQual =
             enumOrDefault(prefs.getString(KEY_SNIFFER_QUALITY, null), SnifferQualityFilter.ALL)
         val snifferMinDuration =
@@ -353,6 +356,7 @@ class PlexohPreferences @Inject constructor(
             userAgentMode = ua,
             snifferFilter = SnifferFilterConfig(
                 mediaType = snifferType,
+                audioFormat = snifferAudioFormat,
                 minQuality = snifferQual,
                 minDuration = snifferMinDuration,
                 hideAudioOnlyHls = snifferHideAudioHls
@@ -364,7 +368,7 @@ class PlexohPreferences @Inject constructor(
             wifiOnlyDownloads = prefs.getBoolean(KEY_WIFI_ONLY, false),
             youtubeEngine = ytEngine,
             videoPlayerEngine = vpEngine,
-            ytdlpChannel = prefs.getString(KEY_YTDLP_CHANNEL, "STABLE") ?: "STABLE",
+            ytdlpChannel = prefs.getString(KEY_YTDLP_CHANNEL, "NIGHTLY") ?: "NIGHTLY",
             updateCheckInterval = interval,
             lastUpdateCheckMillis = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L),
             showClipboardCardOnHome = prefs.getBoolean(KEY_SHOW_CLIPBOARD_HOME, true),
@@ -399,6 +403,7 @@ class PlexohPreferences @Inject constructor(
         private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val KEY_USER_AGENT_MODE = "user_agent_mode"
         private const val KEY_SNIFFER_TYPE = "sniffer_type"
+        private const val KEY_SNIFFER_AUDIO_FORMAT = "sniffer_audio_format"
         private const val KEY_SNIFFER_QUALITY = "sniffer_quality"
         private const val KEY_SNIFFER_MIN_DURATION = "sniffer_min_duration"
         private const val KEY_SNIFFER_HIDE_AUDIO_HLS = "sniffer_hide_audio_hls"

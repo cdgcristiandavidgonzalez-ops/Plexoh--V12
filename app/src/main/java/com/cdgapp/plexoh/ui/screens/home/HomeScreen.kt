@@ -806,19 +806,31 @@ private fun HomeYouTubeProgressBar(
 ) {
     val progressPair by remember(youtubePlaybackManager) {
         youtubePlaybackManager.state
-            .map { it.positionMillis to it.durationMillis }
+            .map { Triple(it.positionMillis, it.durationMillis, it.bufferedPositionMillis) }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(
-        initialValue = youtubePlaybackManager.state.value.let { it.positionMillis to it.durationMillis }
+        initialValue = youtubePlaybackManager.state.value.let {
+            Triple(it.positionMillis, it.durationMillis, it.bufferedPositionMillis)
+        }
     )
-    val (positionMillis, durationMillis) = progressPair
+    val (positionMillis, durationMillis, bufferedPositionMillis) = progressPair
     if (durationMillis > 0L) {
-        LinearProgressIndicator(
-            progress = { (positionMillis.toFloat() / durationMillis).coerceIn(0f, 1f) },
-            modifier = modifier,
-            color = PlexohColors.ElectricCyan,
-            trackColor = Color.Transparent
-        )
+        val progress = (positionMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
+        val bufferedProgress = (bufferedPositionMillis.toFloat() / durationMillis).coerceIn(0f, 1f)
+        Box(modifier = modifier) {
+            LinearProgressIndicator(
+                progress = { bufferedProgress },
+                modifier = Modifier.fillMaxSize(),
+                color = Color.White.copy(alpha = 0.62f),
+                trackColor = Color.Transparent
+            )
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFFAEEA00),
+                trackColor = Color.Transparent
+            )
+        }
     }
 }
 

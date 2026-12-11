@@ -17,6 +17,10 @@ administrar una biblioteca local.
 La implementacion de cast puede requerir validacion adicional en dispositivos
 fisicos. El proveedor activo es `GoogleDlnaScreencastProvider`; no hay
 descubrimiento ni reproduccion simulada en el proveedor Stub.
+Los streams HTTP(S) con cabeceras se sirven mediante un proxy temporal con token
+en la red local; HLS reescribe sus segmentos y el proxy se cierra al cancelar o
+desconectar. El telefono y el receptor deben estar en la misma red. DASH que
+requiere cabeceras de sesion aun no se puede adaptar para cast.
 
 ## Estructura
 
@@ -35,6 +39,8 @@ La app tiene un unico modulo Gradle (`:app`). Los repositorios y motores reales
 se conectan en `di/EngineModule.kt`. `GoogleDlnaScreencastProvider` implementa
 Chromecast y DLNA; `StubShieldFilterProvider` se usa como dependencia de pruebas.
 Los stubs antiguos no conectados se han retirado.
+El mapa funcional y el estado reciente de cambios se conservan en
+[docs/ARQUITECTURA_Y_ESTADO.md](docs/ARQUITECTURA_Y_ESTADO.md).
 
 ## Requisitos
 
@@ -70,14 +76,17 @@ que esos analisis esten limpios.
 Dependabot revisa semanalmente las dependencias Gradle y GitHub Actions y abre
 pull requests. El workflow de CI ejecuta pruebas y compila Debug en esos PRs.
 Los cambios Gradle de tipo patch/minor se integran automáticamente si CI pasa;
-los cambios mayores y de GitHub Actions quedan para revisión. Al integrar un
-cambio en `gradle/libs.versions.toml`, GitHub Actions compila las APK Release
-firmadas, incrementa la versión y las publica en GitHub Releases. La compilación
-ocurre en CI; no requiere compilar en el equipo de desarrollo.
+los cambios mayores y de GitHub Actions quedan para revisión. Cada push con
+cambios de codigo a `main` ejecuta el workflow de release: compila APK Release
+firmadas, incrementa la version y las publica en GitHub Releases. Los cambios
+solo de Markdown/documentacion no publican una Release. La compilacion ocurre
+en CI; no requiere compilar en el equipo de desarrollo.
 
-La primera publicación requiere ejecutar manualmente el workflow
-`Publish Android release`. Después, los cambios Gradle integrados generan
-nuevas releases automáticamente.
+El workflow `Android CI` conserva una APK Debug como artefacto de CI para
+pruebas; esa APK no se publica como actualizacion de la app. El actualizador de
+Plexoh consulta GitHub Releases y ofrece instalar la Release mas reciente; Android
+siempre pide confirmacion antes de instalar. `Publish Android release` tambien
+se puede ejecutar manualmente.
 
 Para publicar APK firmadas, configura los secretos `KEYSTORE_BASE64`,
 `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` en GitHub Actions. Deben
@@ -186,7 +195,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
   - Se anadio `CookieManager.getInstance().flush()` en `onPageFinished` y en
     `DisposableEffect.onDispose` (cuando `!isIncognito`) para persistir al instante
     las cookies de inicio de sesion.
-- **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`**
+- **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`, `YtDlpEngineInitializer.kt` y `SettingsScreen.kt`**
   - Se anadio el prefijo `"AUTH_REQUIRED: "` en `wrapActionableErrorIfNeeded` para
     habilitar el boton **"Iniciar sesion"** en Biblioteca y limpiar reintentos
     inutiles sin cookies ante errores explicitos de autenticacion en Instagram.
@@ -335,7 +344,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
   - Reemplazada la etiqueta fija `"Listo (v0.27.0)"` de NewPipe por `NewPipeMediaEngine.VERSION` desde `SystemStatusInfo.newPipeStatus`.
   - Eliminado el metodo y parametro sin uso `toggleAdBlock` / `onToggleAdBlock` de `HomeViewModel` y `HomeHeader`.
 - **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`**
-  - Conectada la preferencia `ytdlpChannel` (`STABLE` / `NIGHTLY`) a `YoutubeDL.getInstance().updateYoutubeDL(context, channel)` tanto en la auto-actualizacion al inicializar como en `updateEngine()`.
+  - Fijado el actualizador a `UpdateChannel.NIGHTLY` para actualizaciones manuales y en segundo plano; se registran en diagnósticos las versiones anterior/nueva y los errores de red o escritura.
 - **`app/src/main/java/com/cdgapp/plexoh/data/engines/LibraryUpdateManager.kt`**
   - Corregido `markUpdating(..., succeeded)` para no marcar como actualizado un componente si la actualizacion fallo (`hasUpdateAvailable` solo se limpia cuando `succeeded == true`).
 - **`app/src/main/java/com/cdgapp/plexoh/ui/screens/settings/SecurityBackupSettingsSection.kt` y `PlexohPreferences.kt`**
@@ -472,7 +481,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
 ### 15. Deduplicación inteligente y regeneración de miniaturas negras (Plan de mejoras — Fase 4)
 
 - **Normalización canónica y deduplicación pre-análisis (`SocialUrlNormalizer.kt`, `Entities.kt`, `Daos.kt`, `PlexohDatabase.kt`, `DatabaseModule.kt`, `PlexohBackupManager.kt`, `RoomLibraryRepository.kt`, `LibraryRepository.kt`, `MediaModels.kt`, `SocialUrlNormalizerTest.kt`)**
-  - Ampliado `TRACKING_QUERY_PARAMS` en `SocialUrlNormalizer` (`cnvx`, `pp`, `ab_channel`, `is_from_webapp`, `sender_device`), añadido `normalizeForDeduplication` (eliminando también `t`, `time_continue` y `start`), implementado `extractCanonicalMediaKey` para unificar variantes de YouTube (`yt:ID`), Instagram (`ig:SHORTCODE` / `ig:story:ID`), TikTok (`tt:ID` / `tt:short:CODE`) y Facebook (`fb:ID` / `fb:watch:CODE` / `fb:share:...`), y añadida resolución rápida de redirecciones con `OkHttpClient` (`resolveShortShareUrl`) para enlaces cortos `/share/r/`, `/share/v/`, `fb.watch` y `vm.tiktok.com` / `vt.tiktok.com`.
+  - Ampliado `TRACKING_QUERY_PARAMS` en `SocialUrlNormalizer` (`cnvx`, `pp`, `ab_channel`, `is_from_webapp`, `sender_device`), añadido `normalizeForDeduplication` (eliminando también `t`, `time_continue` y `start`), implementado `extractCanonicalMediaKey` para unificar variantes de YouTube (`yt:ID`), Instagram (`ig:SHORTCODE` / `ig:story:ID`), TikTok (`tt:ID` / `tt:short:CODE`) y Facebook (`fb:ID` / `fb:watch:CODE` / `fb:share:...`), y añadida resolución rápida de redirecciones con `OkHttpClient` (`resolveShortShareUrl`) para enlaces cortos de Facebook, TikTok e Instagram (`/share/`).
   - Actualizada `PlexohDatabase` a la **versión 8** con `MIGRATION_7_8` agregando la columna e índice `canonicalMediaKey` en `download_items` y `captured_links`, nuevas consultas canónicas en `DownloadDao` y `CapturedLinkDao`, y respaldo JSON compatible en `PlexohBackupManager`.
 - **Verificación previa en Inicio, Portapapeles, Cola de Captura, Compartir y Descarga Masiva (`CaptureQueueRepository.kt`, `ShareCaptureActivity.kt`, `ClipboardCaptureTrampolineActivity.kt`, `HomeViewModel.kt`, `HomeScreen.kt`, `BulkDownloadViewModel.kt`, `BulkDownloadScreen.kt`)**
   - `HomeViewModel` (`analyzeUrl`, `updateClipboardCandidate`, `downloadClipboardBestNow`) y `CaptureQueueRepository` resuelven enlaces cortos y verifican Biblioteca, cola de descargas y cola de captura antes de invocar `extractMetadata()`, mostrando aviso claro al usuario (`ClipboardSmartCard`, Snackbar y Toasts en `ShareCaptureActivity` / `ClipboardCaptureTrampolineActivity`) sin trabajo de red duplicado.

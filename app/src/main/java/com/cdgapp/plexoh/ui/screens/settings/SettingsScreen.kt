@@ -227,19 +227,10 @@ fun SettingsScreen(
                         }
 
                         Text(
-                            text = "Canal de yt-dlp:",
+                            text = "Canal de yt-dlp: NIGHTLY (parches rápidos)",
                             style = MaterialTheme.typography.labelMedium,
                             color = PlexohColors.TextSecondary
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("STABLE", "NIGHTLY").forEach { channel ->
-                                SettingsChip(
-                                    selected = settings.ytdlpChannel == channel,
-                                    label = channel,
-                                    onClick = { viewModel.setYtdlpChannel(channel) }
-                                )
-                            }
-                        }
 
                         Button(
                             onClick = viewModel::checkLibraryUpdates,
@@ -630,6 +621,21 @@ fun SettingsScreen(
                                     selected = settings.snifferFilter.mediaType == type,
                                     label = type.label,
                                     onClick = { viewModel.setSnifferMediaType(type) }
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Formato de audio en Sniffer:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlexohColors.TextSecondary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SnifferAudioFormatFilter.entries.forEach { format ->
+                                SettingsChip(
+                                    selected = settings.snifferFilter.audioFormat == format,
+                                    label = format.label,
+                                    onClick = { viewModel.setSnifferAudioFormat(format) }
                                 )
                             }
                         }

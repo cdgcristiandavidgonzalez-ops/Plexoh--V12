@@ -6,6 +6,7 @@ import com.cdgapp.plexoh.data.url.SocialUrlNormalizer
 import com.cdgapp.plexoh.domain.contracts.ShieldFilterProvider
 import com.cdgapp.plexoh.domain.contracts.StreamSnifferEngine
 import com.cdgapp.plexoh.domain.model.DetectedStream
+import com.cdgapp.plexoh.domain.model.SnifferAudioFormatFilter
 import com.cdgapp.plexoh.domain.model.SnifferFilterConfig
 import com.cdgapp.plexoh.domain.model.SnifferMediaTypeFilter
 import com.cdgapp.plexoh.domain.model.StreamProtocol
@@ -188,7 +189,7 @@ class RealStreamSnifferEngine @Inject constructor(
     ): DetectedStream? {
         val raw = url.trim()
         if (!raw.startsWith("http://", true) && !raw.startsWith("https://", true)) return null
-   +    val streamUrl = stripTrackingAndRangeParams(raw)
+        val streamUrl = stripTrackingAndRangeParams(raw)
         val dedupeKey = normalizeUrl(raw)
         if (streamUrl.isBlank() || dedupeKey in knownHlsVariantUrls ||
             isFilteredSegment(streamUrl, mimeType)
@@ -849,6 +850,9 @@ class RealStreamSnifferEngine @Inject constructor(
                 cleanSeg.endsWith(".aac") ||
                     cleanSeg.endsWith(".m4a") ||
                     cleanSeg.endsWith(".mp3") ||
+                    cleanSeg.endsWith(".flac") ||
+                    cleanSeg.endsWith(".wav") ||
+                    cleanSeg.endsWith(".ogg") ||
                     cleanSeg.endsWith(".opus") ||
                     cleanSeg.endsWith(".oga") ||
                     cleanSeg.contains("/audio")
@@ -866,7 +870,13 @@ class RealStreamSnifferEngine @Inject constructor(
     }
 
     private fun isAudioStream(url: String, protocol: StreamProtocol, mimeType: String?): Boolean =
-        protocol in setOf(StreamProtocol.MP3, StreamProtocol.M4A, StreamProtocol.AAC) ||
+        protocol in setOf(
+            StreamProtocol.MP3,
+            StreamProtocol.M4A,
+            StreamProtocol.AAC,
+            StreamProtocol.FLAC,
+            StreamProtocol.WAV
+        ) ||
             url.contains("/m78/", ignoreCase = true) ||
             mimeType?.startsWith("audio/", ignoreCase = true) == true
 
@@ -933,9 +943,13 @@ class RealStreamSnifferEngine @Inject constructor(
             cleanPath.endsWith(".mp4") || mime.contains("video/mp4") -> StreamProtocol.MP4
             cleanPath.endsWith(".webm") || mime.contains("video/webm") -> StreamProtocol.WEBM
             cleanPath.endsWith(".mkv") || mime.contains("x-matroska") -> StreamProtocol.MKV
-            cleanPath.endsWith(".mp3") || mime.contains("audio/mpeg") -> StreamProtocol.MP3
+            cleanPath.endsWith(".mp3") || mime.contains("audio/mpeg") ||
+                mime.contains("audio/mp3") || mime.contains("audio/x-mp3") -> StreamProtocol.MP3
             cleanPath.endsWith(".m4a") || mime.contains("audio/mp4") || mime.contains("audio/x-m4a") -> StreamProtocol.M4A
             cleanPath.endsWith(".aac") || mime.contains("audio/aac") -> StreamProtocol.AAC
+            cleanPath.endsWith(".flac") || mime.contains("audio/flac") || mime.contains("audio/x-flac") -> StreamProtocol.FLAC
+            cleanPath.endsWith(".wav") || mime.contains("audio/wav") || mime.contains("audio/x-wav") ||
+                mime.contains("audio/wave") || mime.contains("audio/vnd.wave") -> StreamProtocol.WAV
             cleanPath.endsWith(".jpg") || cleanPath.endsWith(".jpeg") ||
                 cleanPath.endsWith(".png") || cleanPath.endsWith(".webp") ||
                 cleanPath.endsWith(".avif") || mime.startsWith("image/") -> StreamProtocol.IMAGE
@@ -1031,6 +1045,26 @@ class RealStreamSnifferEngine @Inject constructor(
                 SnifferMediaTypeFilter.IMAGES_ONLY -> stream.isImage
             }
             if (!matchesType) return@filter false
+
+            if (stream.isAudioOnly && config.audioFormat != SnifferAudioFormatFilter.ALL) {
+                val cleanPath = stream.url.substringBefore('?').substringBefore('#').lowercase()
+                val mime = stream.mimeType?.lowercase().orEmpty()
+                val matchesAudioFormat = when (config.audioFormat) {
+                    SnifferAudioFormatFilter.ALL -> true
+                    SnifferAudioFormatFilter.MP3 ->
+                        stream.protocol == StreamProtocol.MP3 || cleanPath.endsWith(".mp3") ||
+                            mime.contains("audio/mpeg") || mime.contains("audio/mp3") ||
+                            mime.contains("audio/x-mp3")
+                    SnifferAudioFormatFilter.FLAC ->
+                        stream.protocol == StreamProtocol.FLAC || cleanPath.endsWith(".flac") ||
+                            mime.contains("audio/flac") || mime.contains("audio/x-flac")
+                    SnifferAudioFormatFilter.WAV ->
+                        stream.protocol == StreamProtocol.WAV || cleanPath.endsWith(".wav") ||
+                            mime.contains("audio/wav") || mime.contains("audio/x-wav") ||
+                            mime.contains("audio/wave") || mime.contains("audio/vnd.wave")
+                }
+                if (!matchesAudioFormat) return@filter false
+            }
 
             if (config.hideAudioOnlyHls &&
                 config.mediaType != SnifferMediaTypeFilter.AUDIO_ONLY &&

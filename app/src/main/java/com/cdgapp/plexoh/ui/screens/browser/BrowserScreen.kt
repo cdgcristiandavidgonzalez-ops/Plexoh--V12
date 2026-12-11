@@ -198,6 +198,52 @@ fun BrowserScreen(
                 }
             }
 
+            val socialMetadata = uiState.extractedMetadata
+            val hasSocialDownload = socialMetadata != null &&
+                (socialMetadata.videoOptions.isNotEmpty() || socialMetadata.audioOptions.isNotEmpty())
+            AnimatedVisibility(visible = uiState.isDeepExtracting || hasSocialDownload) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (uiState.isDeepExtracting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = PlexohColors.ElectricCyan,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Buscando descarga de la publicación...",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PlexohColors.TextSecondary
+                        )
+                    } else if (hasSocialDownload && socialMetadata != null) {
+                        Text(
+                            text = socialMetadata.title,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PlexohColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        AssistChip(
+                            onClick = viewModel::openSocialQualitySheet,
+                            label = { Text("Elegir calidad") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = uiState.blockedNotice != null) {
                 val notice = uiState.blockedNotice
                 if (notice != null) {
@@ -249,10 +295,15 @@ fun BrowserScreen(
                             userAgentMode = userAgentMode,
                             isIncognito = activeTab.isIncognito,
                             onUrlChanged = viewModel::onWebViewUrlChanged,
+                            onUserAgentChanged = viewModel::onWebViewUserAgentChanged,
                             onTitleChanged = viewModel::onWebViewTitleChanged,
                             onProgressChanged = viewModel::onWebViewProgressChanged,
                             onShieldBlockedNotice = viewModel::onShieldBlockedNotice,
                             onHttpErrorReceived = viewModel::onHttpErrorReceived,
+                            onBrowserDownloadStarted = { name ->
+                                viewModel.notifyMessage("Descarga iniciada: $name")
+                            },
+                            onBrowserDownloadFailed = viewModel::notifyMessage,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -292,11 +343,25 @@ fun BrowserScreen(
         SnifferFilterSheet(
             currentFilter = snifferFilter,
             onSelectMediaType = viewModel::setSnifferMediaType,
+            onSelectAudioFormat = viewModel::setSnifferAudioFormat,
             onSelectMinQuality = viewModel::setSnifferMinQuality,
             onSelectMinDuration = viewModel::setSnifferMinDuration,
             onToggleHideAudioHls = viewModel::setSnifferHideAudioOnlyHls,
             onDismiss = { viewModel.setSnifferFilterVisible(false) }
         )
+    }
+
+    if (uiState.isSocialQualitySheetVisible) {
+        uiState.extractedMetadata?.let { metadata ->
+            QualitySelectorSheet(
+                title = metadata.title,
+                subtitle = metadata.authorOrSite,
+                audioOptions = metadata.audioOptions,
+                videoOptions = metadata.videoOptions,
+                onSelectOption = viewModel::downloadSocialOption,
+                onDismiss = viewModel::closeSocialQualitySheet
+            )
+        }
     }
 
     if (uiState.isFavoritesSheetVisible) {

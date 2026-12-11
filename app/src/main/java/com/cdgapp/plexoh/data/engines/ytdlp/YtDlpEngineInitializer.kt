@@ -71,28 +71,43 @@ class YtDlpEngineInitializer @Inject constructor(
         return _versionName.value
     }
 
-    fun resolveUpdateChannel(): YoutubeDL.UpdateChannel =
-        if (preferences.state.value.ytdlpChannel.equals("NIGHTLY", ignoreCase = true)) {
-            YoutubeDL.UpdateChannel.NIGHTLY
-        } else {
-            YoutubeDL.UpdateChannel.STABLE
-        }
+    fun resolveUpdateChannel(): YoutubeDL.UpdateChannel = YoutubeDL.UpdateChannel.NIGHTLY
 
     suspend fun updateNow(): Pair<YoutubeDL.UpdateStatus?, String> = withContext(Dispatchers.IO) {
         ensureInitialized(triggerBackgroundUpdate = false)
-        if (!networkChecker.isNetworkAvailable()) {
-            error(networkChecker.getNetworkErrorMessage())
-        }
         val channel = resolveUpdateChannel()
-        val status = try {
-            performResilientUpdate(channel)
+        val currentVersion = YoutubeDL.getInstance().versionName(context)?.trim()
+        DiagnosticLogger.record(
+            "yt-dlp",
+            "Inicio de actualización canal=NIGHTLY; versión instalada=${currentVersion ?: "desconocida"}"
+        )
+        if (!networkChecker.isNetworkAvailable()) {
+            val error = IllegalStateException(networkChecker.getNetworkErrorMessage())
+            DiagnosticLogger.record("yt-dlp", "Actualización cancelada: sin conexión de red", error)
+            throw error
+        }
+        try {
+            val status = performResilientUpdate(channel)
+            val installedVersion = YoutubeDL.getInstance().versionName(context)?.trim()
+            val newVer = installedVersion ?: "NIGHTLY"
+            _versionName.value = newVer
+            DiagnosticLogger.record(
+                "yt-dlp",
+                "Fin de actualización canal=NIGHTLY; estado=$status; versión anterior=${currentVersion ?: "desconocida"}; versión instalada=${installedVersion ?: "desconocida"}"
+            )
+            status to newVer
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            DiagnosticLogger.record(
+                "yt-dlp",
+                "Falló actualización canal=NIGHTLY; versión instalada=${currentVersion ?: "desconocida"}",
+                error
+            )
+            throw error
         } finally {
             preferences.recordUpdateCheckTimestamp(System.currentTimeMillis())
         }
-        val newVer = YoutubeDL.getInstance().versionName(context)
-            ?: if (channel == YoutubeDL.UpdateChannel.NIGHTLY) "NIGHTLY" else "STABLE"
-        _versionName.value = newVer
-        status to newVer
     }
 
     private fun scheduleBackgroundUpdateCheckIfNeeded() {
@@ -109,21 +124,25 @@ class YtDlpEngineInitializer @Inject constructor(
         backgroundUpdateScope.launch {
             var checkedSuccessfully = false
             try {
-                val status = performResilientUpdate(resolveUpdateChannel())
+                val channel = resolveUpdateChannel()
+                val currentVersion = YoutubeDL.getInstance().versionName(context)?.trim()
+                DiagnosticLogger.record(
+                    "yt-dlp",
+                    "Inicio de actualización en segundo plano canal=NIGHTLY; versión instalada=${currentVersion ?: "desconocida"}"
+                )
+                val status = performResilientUpdate(channel)
                 checkedSuccessfully = true
                 val newVer = YoutubeDL.getInstance().versionName(context)
                 if (!newVer.isNullOrBlank()) {
                     _versionName.value = newVer
                 }
-                if (status == YoutubeDL.UpdateStatus.DONE) {
-                    DiagnosticLogger.record(
-                        "yt-dlp",
-                        "Actualizado en segundo plano a ${newVer ?: "última versión"}"
-                    )
-                }
+                DiagnosticLogger.record(
+                    "yt-dlp",
+                    "Fin de actualización en segundo plano canal=NIGHTLY; estado=$status; versión anterior=${currentVersion ?: "desconocida"}; versión instalada=${newVer ?: "desconocida"}"
+                )
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (err: Throwable) {
+            } catch (err: Exception) {
                 // Evitar reintentos continuos ante rate-limit o errores transitorios
                 checkedSuccessfully = true
                 DiagnosticLogger.record("yt-dlp", "Actualización en segundo plano omitida", err)
@@ -149,7 +168,7 @@ class YtDlpEngineInitializer @Inject constructor(
         return try {
             YoutubeDL.getInstance().updateYoutubeDL(context, channel)
                 ?: YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
-        } catch (err: Throwable) {
+        } catch (err: Exception) {
             if (isGitHubApiLookupFailure(err) && !latestTag.isNullOrBlank()) {
                 if (tryDirectBinaryUpdate(channel, latestTag)) {
                     return YoutubeDL.UpdateStatus.DONE
@@ -212,7 +231,7 @@ class YtDlpEngineInitializer @Inject constructor(
         }
         val downloadUrl = "https://github.com/$repoSlug/releases/download/$tag/yt-dlp"
         val tempFile = File(targetBinary.parentFile, "yt-dlp.download.tmp")
-        return runCatching {
+        try {
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("User-Agent", UPDATER_USER_AGENT)
@@ -227,30 +246,36 @@ class YtDlpEngineInitializer @Inject constructor(
                 }
             }
             if (!isValidZipAppBinary(tempFile)) {
-                tempFile.delete()
                 return false
             }
-            tempFile.setExecutable(true, false)
+            if (!tempFile.setExecutable(true, false)) {
+                error("No se pudieron establecer permisos de ejecución para yt-dlp.")
+            }
             if (!tempFile.renameTo(targetBinary)) {
                 tempFile.copyTo(targetBinary, overwrite = true)
                 tempFile.delete()
-                targetBinary.setExecutable(true, false)
+                if (!targetBinary.setExecutable(true, false)) {
+                    error("No se pudieron establecer permisos de ejecución para yt-dlp.")
+                }
             }
-            true
-        }.getOrElse {
-            tempFile.delete()
-            false
+            return true
+        } catch (error: java.io.IOException) {
+            throw java.io.IOException("No se pudo completar la descarga o escritura interna de yt-dlp.", error)
+        } catch (error: SecurityException) {
+            throw java.io.IOException("Android denegó la escritura de yt-dlp en almacenamiento interno.", error)
+        } finally {
+            if (tempFile.exists()) tempFile.delete()
         }
     }
 
     private fun isValidZipAppBinary(file: File): Boolean {
         if (!file.isFile || file.length() < 1_000_000L) return false
-        return runCatching {
-            file.inputStream().use { input ->
-                val header = ByteArray(2)
-                input.read(header) == 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
-            }
-        }.getOrDefault(false)
+        return file.inputStream().use { input ->
+            val header = ByteArray(2)
+            input.read(header) == 2 &&
+                ((header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) ||
+                    (header[0] == '#'.code.toByte() && header[1] == '!'.code.toByte()))
+        }
     }
 
     private fun isGitHubApiLookupFailure(err: Throwable): Boolean {

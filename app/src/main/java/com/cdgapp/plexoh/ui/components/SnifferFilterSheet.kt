@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.cdgapp.plexoh.domain.model.SnifferDurationFilter
+import com.cdgapp.plexoh.domain.model.SnifferAudioFormatFilter
 import com.cdgapp.plexoh.domain.model.SnifferFilterConfig
 import com.cdgapp.plexoh.domain.model.SnifferMediaTypeFilter
 import com.cdgapp.plexoh.domain.model.SnifferQualityFilter
@@ -36,6 +37,7 @@ import com.cdgapp.plexoh.ui.theme.PlexohColors
 fun SnifferFilterSheet(
     currentFilter: SnifferFilterConfig,
     onSelectMediaType: (SnifferMediaTypeFilter) -> Unit,
+    onSelectAudioFormat: (SnifferAudioFormatFilter) -> Unit = {},
     onSelectMinQuality: (SnifferQualityFilter) -> Unit,
     onSelectMinDuration: (SnifferDurationFilter) -> Unit = {},
     onToggleHideAudioHls: (Boolean) -> Unit = {},
@@ -82,6 +84,31 @@ fun SnifferFilterSheet(
                         selected = currentFilter.mediaType == type,
                         onClick = { onSelectMediaType(type) },
                         label = { Text(type.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PlexohColors.ElectricCyanContainer,
+                            selectedLabelColor = PlexohColors.ElectricCyan,
+                            containerColor = PlexohColors.SurfaceElevated,
+                            labelColor = PlexohColors.TextSecondary
+                        )
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Formato de audio",
+                style = MaterialTheme.typography.titleMedium,
+                color = PlexohColors.ElectricCyan
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SnifferAudioFormatFilter.entries.forEach { format ->
+                    FilterChip(
+                        selected = currentFilter.audioFormat == format,
+                        onClick = { onSelectAudioFormat(format) },
+                        label = { Text(format.label) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = PlexohColors.ElectricCyanContainer,
                             selectedLabelColor = PlexohColors.ElectricCyan,

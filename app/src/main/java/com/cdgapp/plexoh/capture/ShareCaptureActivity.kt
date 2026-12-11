@@ -20,10 +20,33 @@ class ShareCaptureActivity : ComponentActivity() {
     @Inject
     lateinit var captureQueueRepository: CaptureQueueRepository
 
+    private var handledIntentKey: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        processIntent(intent)
+    }
 
-        val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        processIntent(intent)
+    }
+
+    private fun processIntent(intent: Intent?) {
+        val intentKey = intent?.let {
+            "${it.action.orEmpty()}|${it.data}|${it.getStringExtra(Intent.EXTRA_TEXT).orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()}|${it.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)?.toString().orEmpty()}"
+        } ?: "empty"
+        if (intentKey == handledIntentKey) return
+        handledIntentKey = intentKey
+
+        val sharedText = buildString {
+            append(intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+            append('\n')
+            append(intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty())
+            append('\n')
+            append(intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)?.toString().orEmpty())
+        }.trim()
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT)
 
         if (sharedText.isBlank()) {

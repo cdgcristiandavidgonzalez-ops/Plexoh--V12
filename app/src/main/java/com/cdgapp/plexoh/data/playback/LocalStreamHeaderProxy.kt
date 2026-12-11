@@ -6,12 +6,14 @@ import java.io.BufferedReader
 import java.io.Closeable
 import java.io.InputStreamReader
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -20,12 +22,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Lightweight local loopback proxy allowing LibVLC to play remote streams requiring
+ * Lightweight local proxy allowing media players to play remote streams requiring
  * Cookie, Authorization, Origin, Referer, and User-Agent headers, including HLS playlists.
  */
 class LocalStreamHeaderProxy(
     private val baseHeaders: Map<String, String>,
-    baseClient: OkHttpClient = DEFAULT_HTTP_CLIENT
+    baseClient: OkHttpClient = DEFAULT_HTTP_CLIENT,
+    private val bindAddress: InetAddress = InetAddress.getByName("127.0.0.1"),
+    private val advertisedHost: String = bindAddress.hostAddress ?: "127.0.0.1",
+    requireAccessToken: Boolean = false
 ) : Closeable {
 
     private val client: OkHttpClient = baseClient.newBuilder()
@@ -36,8 +41,21 @@ class LocalStreamHeaderProxy(
         .build()
 
     private val running = AtomicBoolean(true)
-    private val serverSocket = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+    private val serverSocket = ServerSocket(0, 32, bindAddress)
     private val port: Int = serverSocket.localPort
+    private val accessToken: String? = if (requireAccessToken) {
+        UUID.randomUUID().toString().replace("-", "")
+    } else {
+        null
+    }
+    @Volatile private var rootOrigin: String? = null
+    private val baseUrl: String = buildString {
+        append("http://")
+        append(advertisedHost)
+        append(':')
+        append(port)
+        accessToken?.let { append("/$it") }
+    }
     private val executor: ExecutorService = Executors.newFixedThreadPool(6)
     private val perUrlHeaders: MutableMap<String, Map<String, String>> = Collections.synchronizedMap(
         object : LinkedHashMap<String, Map<String, String>>(64, 0.75f, true) {
@@ -56,11 +74,19 @@ class LocalStreamHeaderProxy(
     }
 
     fun registerUrl(targetUrl: String, extraHeaders: Map<String, String> = emptyMap()): String {
-        if (extraHeaders.isNotEmpty()) {
-            perUrlHeaders[targetUrl] = extraHeaders
+        require(targetUrl.startsWith("http://", true) || targetUrl.startsWith("https://", true)) {
+            "El proxy solo admite streams HTTP(S)"
         }
+        if (accessToken != null) {
+            val targetOrigin = originOf(targetUrl)
+                ?: error("La URL del stream no tiene un origen HTTP válido")
+            synchronized(this) {
+                if (rootOrigin == null) rootOrigin = targetOrigin
+            }
+        }
+        perUrlHeaders[targetUrl] = extraHeaders
         val encoded = URLEncoder.encode(targetUrl, "UTF-8")
-        return "http://127.0.0.1:$port/proxy?u=$encoded"
+        return "$baseUrl/proxy?u=$encoded"
     }
 
     private fun handleClient(socket: Socket) {
@@ -94,10 +120,16 @@ class LocalStreamHeaderProxy(
                     reqBuilder.get()
                 }
 
-                val mergedHeaders = LinkedHashMap<String, String>(baseHeaders)
+                val targetOrigin = originOf(targetUrl)
+                val originHeaders = if (accessToken == null || targetOrigin != null && targetOrigin == rootOrigin) {
+                    baseHeaders
+                } else {
+                    baseHeaders.filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) }
+                }
+                val mergedHeaders = LinkedHashMap<String, String>(originHeaders)
                 perUrlHeaders[targetUrl]?.let { mergedHeaders.putAll(it) }
                 mergedHeaders.forEach { (k, v) ->
-                    if (k.isNotBlank() && v.isNotBlank() && !k.equals("Host", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+                    if (isForwardableHeader(k, v)) {
                         reqBuilder.header(k, v)
                     }
                 }
@@ -160,13 +192,44 @@ class LocalStreamHeaderProxy(
     }
 
     private fun extractTargetUrl(rawPath: String): String? {
-        val query = rawPath.substringAfter('?', "")
+        val authorizedPath = if (accessToken == null) {
+            rawPath
+        } else {
+            val prefix = "/$accessToken/"
+            if (!rawPath.startsWith(prefix)) return null
+            rawPath.removePrefix("/$accessToken")
+        }
+        val query = authorizedPath.substringAfter('?', "")
         if (query.isBlank()) return null
         val encoded = query.split('&')
             .firstOrNull { it.startsWith("u=") }
             ?.substringAfter('=')
             ?: return null
-        return runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
+        val targetUrl = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
+            ?: return null
+        if (targetUrl !in perUrlHeaders) return null
+        return targetUrl.takeIf {
+            it.startsWith("http://", true) || it.startsWith("https://", true)
+        }
+    }
+
+    private fun originOf(rawUrl: String): String? {
+        val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val port = when {
+            uri.port >= 0 -> uri.port
+            scheme == "https" -> 443
+            else -> 80
+        }
+        return "$scheme://$host:$port"
+    }
+
+    private fun isForwardableHeader(name: String, value: String): Boolean {
+        if (name.isBlank() || value.isBlank() || '\r' in value || '\n' in value) return false
+        if (name.equals("Host", true) || name.equals("Range", true)) return false
+        if (accessToken == null) return true
+        return name.lowercase() in LAN_CAST_HEADERS
     }
 
     private fun rewriteHlsPlaylist(body: String, playlistUrl: String): String {
@@ -197,7 +260,19 @@ class LocalStreamHeaderProxy(
     }
 
     companion object {
-        private const val MAX_URL_HEADER_ENTRIES = 256
+        private const val MAX_URL_HEADER_ENTRIES = 4_096
+        private val LAN_CAST_HEADERS = setOf(
+            "accept",
+            "accept-language",
+            "authorization",
+            "cookie",
+            "origin",
+            "referer",
+            "sec-fetch-dest",
+            "sec-fetch-mode",
+            "sec-fetch-site",
+            "user-agent"
+        )
         private val URI_ATTR_REGEX = Regex("""URI="([^"]+)"""")
         private val DEFAULT_HTTP_CLIENT: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -206,6 +281,37 @@ class LocalStreamHeaderProxy(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
+        }
+
+        fun forLanCast(baseHeaders: Map<String, String>): LocalStreamHeaderProxy {
+            val host = resolveLanAddress()
+            return LocalStreamHeaderProxy(
+                baseHeaders = baseHeaders,
+                bindAddress = InetAddress.getByName("0.0.0.0"),
+                advertisedHost = host.hostAddress
+                    ?: error("No se pudo determinar la dirección local para la transmisión"),
+                requireAccessToken = true
+            )
+        }
+
+        private fun resolveLanAddress(): InetAddress {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+                ?: error("No se encontró una dirección IPv4 de la red local")
+            while (interfaces.hasMoreElements()) {
+                val network = interfaces.nextElement()
+                if (!network.isUp || network.isLoopback) continue
+                val addresses = network.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val address = addresses.nextElement()
+                    if (!address.isLoopbackAddress &&
+                        address.isSiteLocalAddress &&
+                        address.address.size == 4
+                    ) {
+                        return address
+                    }
+                }
+            }
+            error("No se encontró una dirección IPv4 de la red local")
         }
     }
 }

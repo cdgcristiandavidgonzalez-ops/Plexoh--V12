@@ -49,6 +49,8 @@ enum class StreamProtocol(val extension: String, val displayBadge: String) {
     MP3("mp3", "MP3"),
     M4A("m4a", "M4A"),
     AAC("aac", "AAC"),
+    FLAC("flac", "FLAC"),
+    WAV("wav", "WAV"),
     IMAGE("jpg", "Imagen HD")
 }
 

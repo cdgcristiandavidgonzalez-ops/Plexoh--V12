@@ -17,6 +17,11 @@ interface MediaExtractorEngine {
 
     suspend fun extractMetadata(url: String): Result<MediaMetadata>
 
+    suspend fun extractMetadata(
+        url: String,
+        requestHeaders: Map<String, String>
+    ): Result<MediaMetadata> = extractMetadata(url)
+
     /**
      * Searches for media content (primarily for YouTube Music functionality).
      */
