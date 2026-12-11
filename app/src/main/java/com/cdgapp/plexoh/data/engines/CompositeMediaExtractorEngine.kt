@@ -33,12 +33,19 @@ class CompositeMediaExtractorEngine @Inject constructor(
     override val engineStatus: StateFlow<EngineStatus> = youtubeDlEngine.engineStatus
 
     override suspend fun extractMetadata(url: String): Result<MediaMetadata> {
+        return extractMetadata(url, emptyMap())
+    }
+
+    override suspend fun extractMetadata(
+        url: String,
+        requestHeaders: Map<String, String>
+    ): Result<MediaMetadata> {
         return if (newPipeEngine.supportsUrl(url)) {
             newPipeEngine.extractMetadata(url).recoverCatching {
-                youtubeDlEngine.extractMetadata(url).getOrThrow()
+                youtubeDlEngine.extractMetadata(url, requestHeaders).getOrThrow()
             }
         } else {
-            youtubeDlEngine.extractMetadata(url)
+            youtubeDlEngine.extractMetadata(url, requestHeaders)
         }
     }
 

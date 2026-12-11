@@ -16,12 +16,18 @@ interface ScreencastProvider {
 
     suspend fun startDiscovery(): Result<Unit>
     suspend fun stopDiscovery()
-    suspend fun castMedia(streamUrl: String, title: String): Result<Unit>
+    suspend fun castMedia(
+        streamUrl: String,
+        title: String,
+        mimeType: String = "video/mp4",
+        headers: Map<String, String> = emptyMap()
+    ): Result<Unit>
     suspend fun castToDlnaDevice(
         deviceId: String,
         streamUrl: String,
         title: String,
-        mimeType: String
+        mimeType: String,
+        headers: Map<String, String> = emptyMap()
     ): Result<Unit>
     suspend fun cancelPendingCast()
     suspend fun disconnect()

@@ -1,6 +1,7 @@
 package com.cdgapp.plexoh.data.sniffer
 
 import com.cdgapp.plexoh.domain.model.SnifferDurationFilter
+import com.cdgapp.plexoh.domain.model.SnifferAudioFormatFilter
 import com.cdgapp.plexoh.domain.model.SnifferFilterConfig
 import com.cdgapp.plexoh.domain.model.SnifferMediaTypeFilter
 import com.cdgapp.plexoh.domain.model.SnifferQualityFilter
@@ -68,6 +69,31 @@ class RealStreamSnifferEngineTest {
             )
         )
         assertEquals(listOf(audio), audioOnly)
+    }
+
+    @Test
+    fun detectsAndFiltersMp3FlacAndWavWithoutHidingOtherMedia() {
+        val sniffer = newSniffer()
+        val mp3 = sniffer.inspectNetworkRequest("https://cdn.example.org/song.mp3")!!
+        val flac = sniffer.inspectNetworkRequest("https://cdn.example.org/lossless.flac")!!
+        val wav = sniffer.inspectNetworkRequest(
+            url = "https://cdn.example.org/download?id=audio",
+            mimeType = "audio/x-wav"
+        )!!
+        val video = sniffer.inspectNetworkRequest("https://cdn.example.org/video.mp4")!!
+
+        assertEquals(StreamProtocol.MP3, mp3.protocol)
+        assertEquals(StreamProtocol.FLAC, flac.protocol)
+        assertEquals(StreamProtocol.WAV, wav.protocol)
+        assertTrue(mp3.isAudioOnly)
+        assertTrue(flac.isAudioOnly)
+        assertTrue(wav.isAudioOnly)
+
+        val flacAndOtherMedia = RealStreamSnifferEngine.filterStreams(
+            listOf(mp3, flac, wav, video),
+            SnifferFilterConfig(audioFormat = SnifferAudioFormatFilter.FLAC)
+        )
+        assertEquals(setOf(flac.id, video.id), flacAndOtherMedia.map { it.id }.toSet())
     }
 
     @Test

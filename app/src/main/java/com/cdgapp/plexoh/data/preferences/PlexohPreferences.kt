@@ -85,6 +85,7 @@ class PlexohPreferences @Inject constructor(
     fun setSnifferFilter(filter: SnifferFilterConfig) = update {
         prefs.edit()
             .putString(KEY_SNIFFER_TYPE, filter.mediaType.name)
+            .putString(KEY_SNIFFER_AUDIO_FORMAT, filter.audioFormat.name)
             .putString(KEY_SNIFFER_QUALITY, filter.minQuality.name)
             .putString(KEY_SNIFFER_MIN_DURATION, filter.minDuration.name)
             .putBoolean(KEY_SNIFFER_HIDE_AUDIO_HLS, filter.hideAudioOnlyHls)
@@ -326,6 +327,8 @@ class PlexohPreferences @Inject constructor(
         val ua = enumOrDefault(prefs.getString(KEY_USER_AGENT_MODE, null), UserAgentMode.MOBILE)
         val snifferType =
             enumOrDefault(prefs.getString(KEY_SNIFFER_TYPE, null), SnifferMediaTypeFilter.ALL)
+        val snifferAudioFormat =
+            enumOrDefault(prefs.getString(KEY_SNIFFER_AUDIO_FORMAT, null), SnifferAudioFormatFilter.ALL)
         val snifferQual =
             enumOrDefault(prefs.getString(KEY_SNIFFER_QUALITY, null), SnifferQualityFilter.ALL)
         val snifferMinDuration =
@@ -353,6 +356,7 @@ class PlexohPreferences @Inject constructor(
             userAgentMode = ua,
             snifferFilter = SnifferFilterConfig(
                 mediaType = snifferType,
+                audioFormat = snifferAudioFormat,
                 minQuality = snifferQual,
                 minDuration = snifferMinDuration,
                 hideAudioOnlyHls = snifferHideAudioHls
@@ -399,6 +403,7 @@ class PlexohPreferences @Inject constructor(
         private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val KEY_USER_AGENT_MODE = "user_agent_mode"
         private const val KEY_SNIFFER_TYPE = "sniffer_type"
+        private const val KEY_SNIFFER_AUDIO_FORMAT = "sniffer_audio_format"
         private const val KEY_SNIFFER_QUALITY = "sniffer_quality"
         private const val KEY_SNIFFER_MIN_DURATION = "sniffer_min_duration"
         private const val KEY_SNIFFER_HIDE_AUDIO_HLS = "sniffer_hide_audio_hls"

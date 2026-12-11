@@ -17,6 +17,10 @@ administrar una biblioteca local.
 La implementacion de cast puede requerir validacion adicional en dispositivos
 fisicos. El proveedor activo es `GoogleDlnaScreencastProvider`; no hay
 descubrimiento ni reproduccion simulada en el proveedor Stub.
+Los streams HTTP(S) con cabeceras se sirven mediante un proxy temporal con token
+en la red local; HLS reescribe sus segmentos y el proxy se cierra al cancelar o
+desconectar. El telefono y el receptor deben estar en la misma red. DASH que
+requiere cabeceras de sesion aun no se puede adaptar para cast.
 
 ## Estructura
 

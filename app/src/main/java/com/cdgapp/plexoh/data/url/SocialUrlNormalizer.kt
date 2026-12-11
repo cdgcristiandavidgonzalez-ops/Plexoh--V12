@@ -359,7 +359,8 @@ object SocialUrlNormalizer {
             host == "youtu.be" -> path.trim('/').isNotBlank()
             host == "instagram.com" || host.endsWith(".instagram.com") || host == "instagr.am" ->
                 (host == "instagr.am" && path.trim('/').isNotBlank()) ||
-                    Regex("""/(reel|reels|p|tv)/[^/]+""").containsMatchIn(path)
+                    Regex("""/(reel|reels|p|tv)/[^/]+""").containsMatchIn(path) ||
+                    Regex("""/stories/[^/]+/\d+""").containsMatchIn(path)
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" ->
                 (host == "fb.watch" && path.trim('/').isNotBlank()) ||
                     Regex("""/(reel|reels|videos|posts|watch|photo|photos|media|share/r|share/v|share/p|share)/[^/]+""").containsMatchIn(path) ||

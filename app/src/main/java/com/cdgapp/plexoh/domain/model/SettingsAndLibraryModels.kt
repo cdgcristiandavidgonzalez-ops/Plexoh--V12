@@ -29,6 +29,13 @@ enum class SnifferMediaTypeFilter(val label: String) {
     IMAGES_ONLY("Imágenes HD")
 }
 
+enum class SnifferAudioFormatFilter(val label: String) {
+    ALL("Todos"),
+    MP3("MP3"),
+    FLAC("FLAC"),
+    WAV("WAV")
+}
+
 enum class SnifferQualityFilter(val label: String, val minHeight: Int?) {
     ALL("Todas", null),
     P480("480p+", 480),
@@ -48,6 +55,7 @@ enum class SnifferDurationFilter(val label: String, val minSeconds: Long) {
 
 data class SnifferFilterConfig(
     val mediaType: SnifferMediaTypeFilter = SnifferMediaTypeFilter.ALL,
+    val audioFormat: SnifferAudioFormatFilter = SnifferAudioFormatFilter.ALL,
     val minQuality: SnifferQualityFilter = SnifferQualityFilter.ALL,
     val minDuration: SnifferDurationFilter = SnifferDurationFilter.ALL,
     val hideAudioOnlyHls: Boolean = true

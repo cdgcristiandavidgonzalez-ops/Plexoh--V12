@@ -66,6 +66,25 @@ class SocialUrlNormalizerTest {
     }
 
     @Test
+    fun recognizesSocialPostAndStoryLinksForBrowserExtraction() {
+        assertTrue(
+            SocialUrlNormalizer.isSupportedSocialPostUrl(
+                "https://www.instagram.com/stories/creator/1234567890/"
+            )
+        )
+        assertTrue(
+            SocialUrlNormalizer.isSupportedSocialPostUrl(
+                "https://www.facebook.com/share/r/AbCdEf123/"
+            )
+        )
+        assertTrue(
+            SocialUrlNormalizer.isSupportedSocialPostUrl(
+                "https://www.tiktok.com/@creator/video/7345678901234567890"
+            )
+        )
+    }
+
+    @Test
     fun extractsCanonicalMediaKeysAcrossPlatformVariantsAndStripsExtraParams() {
         val ytWatch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&ab_channel=RickAstley&pp=ygU&cnvx=1"
         val ytShortUrl = "https://youtu.be/dQw4w9WgXcQ?si=share123&t=10"

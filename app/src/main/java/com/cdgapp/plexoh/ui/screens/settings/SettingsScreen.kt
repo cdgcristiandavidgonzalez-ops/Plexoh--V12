@@ -635,6 +635,21 @@ fun SettingsScreen(
                         }
 
                         Text(
+                            text = "Formato de audio en Sniffer:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlexohColors.TextSecondary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SnifferAudioFormatFilter.entries.forEach { format ->
+                                SettingsChip(
+                                    selected = settings.snifferFilter.audioFormat == format,
+                                    label = format.label,
+                                    onClick = { viewModel.setSnifferAudioFormat(format) }
+                                )
+                            }
+                        }
+
+                        Text(
                             text = "Calidad mínima en Sniffer:",
                             style = MaterialTheme.typography.labelMedium,
                             color = PlexohColors.TextSecondary

@@ -973,19 +973,23 @@ fun ShortsScreen(
                                     },
                                     onOpenOptions = { optionsTarget = item },
                                     onCast = {
-                                        val castUrl = pageVariant?.videoUrl ?: pageSources?.videoUrl
+                                        val castVariant = pageVariant?.takeIf { !it.videoOnly }
+                                            ?: pageSources?.availableVariants?.firstOrNull { !it.videoOnly }
+                                        val castUrl = castVariant?.videoUrl
+                                            ?: pageSources?.takeIf { !it.videoOnly }?.videoUrl
                                         val pageCanCast = pageSources != null &&
-                                            pageVariant != null &&
-                                            !pageSources.videoOnly &&
-                                            !pageVariant.videoOnly &&
+                                            castUrl != null &&
                                             (pageAudioTrack == null || pageAudioTrack.isOriginal)
                                         if (castUrl != null && pageCanCast) {
                                             activityCoordinator?.requestScreencast(
                                                 streamUrl = castUrl,
                                                 title = item.title,
-                                                mimeType = pageVariant?.mimeType
+                                                mimeType = castVariant?.mimeType
                                                     ?: MediaMimeResolver.inferMimeType(castUrl)
-                                                    ?: "video/mp4"
+                                                    ?: "video/mp4",
+                                                headers = castVariant?.httpHeaders
+                                                    ?.takeIf { it.isNotEmpty() }
+                                                    ?: pageSources?.httpHeaders.orEmpty()
                                             )
                                         } else {
                                             viewModel.notifyMessage(
@@ -1794,10 +1798,11 @@ private fun VideoPlaybackContent(
     var audioMenuExpanded by remember(item.sourceUrl) { mutableStateOf(false) }
     var subtitleMenuExpanded by remember(item.sourceUrl) { mutableStateOf(false) }
     val activityCoordinator = LocalActivityCoordinator.current
-    val castUrl = selectedVariant?.videoUrl ?: sources?.videoUrl
+    val castVariant = selectedVariant?.takeIf { !it.videoOnly }
+        ?: sources?.availableVariants?.firstOrNull { !it.videoOnly }
+    val castUrl = castVariant?.videoUrl ?: sources?.takeIf { !it.videoOnly }?.videoUrl
     val canCast = sources != null &&
         castUrl != null &&
-        !(selectedVariant?.videoOnly ?: sources.videoOnly) &&
         (activeAudioTrack == null || activeAudioTrack.isOriginal)
     val castSelectedVideo = {
         val url = castUrl
@@ -1805,9 +1810,12 @@ private fun VideoPlaybackContent(
             activityCoordinator?.requestScreencast(
                 streamUrl = url,
                 title = item.title,
-                mimeType = selectedVariant?.mimeType
+                mimeType = castVariant?.mimeType
                     ?: MediaMimeResolver.inferMimeType(url)
-                    ?: "video/mp4"
+                    ?: "video/mp4",
+                headers = castVariant?.httpHeaders
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: sources?.httpHeaders.orEmpty()
             )
         }
     }

@@ -25,6 +25,7 @@ import com.cdgapp.plexoh.domain.model.FavoriteSite
 import com.cdgapp.plexoh.domain.model.MediaFormatOption
 import com.cdgapp.plexoh.domain.model.MediaMetadata
 import com.cdgapp.plexoh.domain.model.SnifferDurationFilter
+import com.cdgapp.plexoh.domain.model.SnifferAudioFormatFilter
 import com.cdgapp.plexoh.domain.model.SnifferFilterConfig
 import com.cdgapp.plexoh.domain.model.SnifferMediaTypeFilter
 import com.cdgapp.plexoh.domain.model.SnifferQualityFilter
@@ -65,6 +66,7 @@ data class BrowserUiState(
     val activeTabId: String = "",
     val urlInput: String = "",
     val activeUrl: String = "",
+    val currentUserAgent: String = "",
     val pageTitle: String = "",
     val loadNonce: Int = 0,
     val loadProgress: Int = 0,
@@ -78,7 +80,8 @@ data class BrowserUiState(
     val authPromptPlatform: String? = null,
     val statusMessage: String? = null,
     val extractedMetadata: MediaMetadata? = null,
-    val isDeepExtracting: Boolean = false
+    val isDeepExtracting: Boolean = false,
+    val isSocialQualitySheetVisible: Boolean = false
 ) {
     val activeTab: BrowserTabUiState
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
@@ -228,9 +231,11 @@ class BrowserViewModel @Inject constructor(
                 isFavoritesSheetVisible = false,
                 isTabsSheetVisible = false,
                 extractedMetadata = null,
-                isDeepExtracting = false
+                isDeepExtracting = false,
+                isSocialQualitySheetVisible = false
             )
         }
+        triggerDeepExtraction(resolvedUrl)
         persistNormalTabsDebounced()
     }
 
@@ -460,7 +465,16 @@ class BrowserViewModel @Inject constructor(
 
     fun onWebViewUrlChanged(url: String) {
         val oldUrl = _uiState.value.activeUrl
-        if (url == oldUrl) return
+        if (url == oldUrl) {
+            val state = _uiState.value
+            if (state.extractedMetadata == null &&
+                !state.isDeepExtracting &&
+                SocialUrlNormalizer.isSupportedSocialPostUrl(url)
+            ) {
+                triggerDeepExtraction(url)
+            }
+            return
+        }
 
         if (isSignificantUrlChange(oldUrl, url)) {
             triggerDeepExtraction(url)
@@ -479,6 +493,12 @@ class BrowserViewModel @Inject constructor(
             )
         }
         persistNormalTabsDebounced()
+    }
+
+    fun onWebViewUserAgentChanged(userAgent: String) {
+        if (userAgent.isNotBlank()) {
+            _uiState.update { it.copy(currentUserAgent = userAgent) }
+        }
     }
 
     private fun detectAuthWallPlatform(url: String): String? {
@@ -542,7 +562,8 @@ class BrowserViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 extractedMetadata = null,
-                isDeepExtracting = isSocialVideo
+                isDeepExtracting = isSocialVideo,
+                isSocialQualitySheetVisible = false
             )
         }
         if (!isSocialVideo) return
@@ -550,15 +571,34 @@ class BrowserViewModel @Inject constructor(
         deepExtractionJob = viewModelScope.launch {
             delay(1500)
             if (_uiState.value.activeUrl != url) return@launch
-            val result = mediaExtractorEngine.extractMetadata(url)
+            val requestHeaders = buildMap {
+                _uiState.value.currentUserAgent
+                    .takeIf(String::isNotBlank)
+                    ?.let { put("User-Agent", it) }
+                put("Referer", url)
+            }
+            val result = mediaExtractorEngine.extractMetadata(url, requestHeaders)
             result.onSuccess { metadata ->
                 _uiState.update {
                     if (it.activeUrl == url) it.copy(extractedMetadata = metadata, isDeepExtracting = false)
                     else it
                 }
             }.onFailure {
+                val detail = it.message
+                    ?.lineSequence()
+                    ?.firstOrNull()
+                    ?.removePrefix("AUTH_REQUIRED:")
+                    ?.trim()
+                    ?.take(220)
+                    ?.takeIf(String::isNotBlank)
                 _uiState.update {
-                    if (it.activeUrl == url) it.copy(isDeepExtracting = false)
+                    if (it.activeUrl == url) {
+                        it.copy(
+                            isDeepExtracting = false,
+                            statusMessage = detail
+                                ?: "No se pudo analizar la publicación. Comprueba tu sesión e inténtalo de nuevo."
+                        )
+                    }
                     else it
                 }
             }
@@ -568,13 +608,43 @@ class BrowserViewModel @Inject constructor(
     fun quickDownloadBest() {
         val metadata = _uiState.value.extractedMetadata ?: return
         val bestFormat = metadata.videoOptions.firstOrNull() ?: metadata.audioOptions.firstOrNull()
-        if (bestFormat != null) {
-            libraryRepository.enqueueDownload(
-                sourceUrl = metadata.sourceUrl,
-                title = metadata.title,
-                format = bestFormat
+        if (bestFormat != null) enqueueSocialDownload(metadata, bestFormat, "Iniciada descarga rápida")
+    }
+
+    fun openSocialQualitySheet() {
+        val metadata = _uiState.value.extractedMetadata ?: return
+        if (metadata.videoOptions.isNotEmpty() || metadata.audioOptions.isNotEmpty()) {
+            _uiState.update { it.copy(isSocialQualitySheetVisible = true) }
+        }
+    }
+
+    fun closeSocialQualitySheet() {
+        _uiState.update { it.copy(isSocialQualitySheetVisible = false) }
+    }
+
+    fun downloadSocialOption(option: MediaFormatOption) {
+        val metadata = _uiState.value.extractedMetadata ?: return
+        if (option !in metadata.videoOptions && option !in metadata.audioOptions) return
+        enqueueSocialDownload(metadata, option, "Añadido a Biblioteca")
+    }
+
+    private fun enqueueSocialDownload(
+        metadata: MediaMetadata,
+        option: MediaFormatOption,
+        message: String
+    ) {
+        libraryRepository.enqueueDownload(
+            sourceUrl = metadata.sourceUrl,
+            title = metadata.title,
+            format = option,
+            headers = metadata.playbackHeaders,
+            thumbnailUrl = metadata.thumbnailUrl
+        )
+        _uiState.update {
+            it.copy(
+                isSocialQualitySheetVisible = false,
+                statusMessage = "$message: ${metadata.title} (${option.label})"
             )
-            _uiState.update { it.copy(statusMessage = "Iniciada descarga rápida: ${metadata.title}") }
         }
     }
 
@@ -658,6 +728,11 @@ class BrowserViewModel @Inject constructor(
     fun setSnifferMediaType(type: SnifferMediaTypeFilter) {
         val current = preferences.state.value.snifferFilter
         preferences.setSnifferFilter(current.copy(mediaType = type))
+    }
+
+    fun setSnifferAudioFormat(format: SnifferAudioFormatFilter) {
+        val current = preferences.state.value.snifferFilter
+        preferences.setSnifferFilter(current.copy(audioFormat = format))
     }
 
     fun setSnifferMinQuality(quality: SnifferQualityFilter) {

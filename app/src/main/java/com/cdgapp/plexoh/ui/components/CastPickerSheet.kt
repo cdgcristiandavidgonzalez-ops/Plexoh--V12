@@ -70,15 +70,11 @@ fun CastPickerSheet(
 
     LaunchedEffect(streamUrl, title, headers) {
         requestError = null
-        if (headers.isNotEmpty()) {
-            reportError("Este stream requiere cabeceras privadas y no se puede enviar a una TV de forma segura.")
-            return@LaunchedEffect
-        }
         provider.startDiscovery().onFailure { error ->
             reportError(error.message ?: "No se pudieron buscar dispositivos de transmisión")
         }
         if (streamUrl.isNotBlank()) {
-            provider.castMedia(streamUrl, title).onFailure { error ->
+            provider.castMedia(streamUrl, title, mimeType, headers).onFailure { error ->
                 reportError(error.message ?: "No se pudo preparar el stream para Chromecast")
             }
         }
@@ -128,13 +124,12 @@ fun CastPickerSheet(
                             contentDescription = "Buscar Chromecast"
                             CastButtonFactory.setUpMediaRouteButton(themedContext, this)
                             setDialogFactory(PlexohMediaRouteDialogFactory())
-                            isEnabled = headers.isEmpty()
                         }
                     }
                 )
                 if (streamUrl.isBlank()) {
                     Text(
-                        text = "Selecciona un video en la Biblioteca, el Sniffer o YouTube Hub para iniciar la reproducción en una TV.",
+                        text = "Abre un video en el Navegador, Sniffer, YouTube Hub o Biblioteca y usa el botón de transmisión del reproductor.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -222,14 +217,15 @@ private fun DlnaDeviceList(
             devices.forEach { device ->
                 DlnaDeviceButton(
                     device = device,
-                    enabled = headers.isEmpty() && streamUrl.isNotBlank(),
+                        enabled = streamUrl.isNotBlank(),
                     onClick = {
                         scope.launch {
                             provider.castToDlnaDevice(
                                 deviceId = device.id,
                                 streamUrl = streamUrl,
                                 title = title,
-                                mimeType = mimeType
+                                mimeType = mimeType,
+                                headers = headers
                             ).fold(
                                 onSuccess = { onDismiss() },
                                 onFailure = { error ->

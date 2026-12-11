@@ -324,6 +324,7 @@ fun SnifferScreen(
         SnifferFilterSheet(
             currentFilter = filterConfig,
             onSelectMediaType = viewModel::setMediaTypeFilter,
+            onSelectAudioFormat = viewModel::setAudioFormatFilter,
             onSelectMinQuality = viewModel::setMinQualityFilter,
             onSelectMinDuration = viewModel::setMinDurationFilter,
             onToggleHideAudioHls = viewModel::setHideAudioOnlyHls,

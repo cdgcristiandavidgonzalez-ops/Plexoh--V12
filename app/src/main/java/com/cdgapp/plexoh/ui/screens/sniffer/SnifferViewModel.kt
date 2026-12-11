@@ -117,6 +117,11 @@ class SnifferViewModel @Inject constructor(
         preferences.setSnifferFilter(current.copy(mediaType = type))
     }
 
+    fun setAudioFormatFilter(format: SnifferAudioFormatFilter) {
+        val current = preferences.state.value.snifferFilter
+        preferences.setSnifferFilter(current.copy(audioFormat = format))
+    }
+
     fun setMinQualityFilter(quality: SnifferQualityFilter) {
         val current = preferences.state.value.snifferFilter
         preferences.setSnifferFilter(current.copy(minQuality = quality))

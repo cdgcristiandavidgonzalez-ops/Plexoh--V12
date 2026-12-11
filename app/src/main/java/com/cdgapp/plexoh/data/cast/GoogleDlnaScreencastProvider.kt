@@ -1,8 +1,8 @@
 package com.cdgapp.plexoh.data.cast
 
 import android.content.Context
-import android.net.Uri
 import androidx.annotation.MainThread
+import com.cdgapp.plexoh.data.playback.LocalStreamHeaderProxy
 import com.cdgapp.plexoh.domain.contracts.ScreencastProvider
 import com.cdgapp.plexoh.domain.model.ScreencastDevice
 import com.cdgapp.plexoh.domain.model.ScreencastState
@@ -13,7 +13,6 @@ import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +45,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
     @Volatile private var pendingCast: PendingCast? = null
     @Volatile private var castLocalServer: LanMediaServer? = null
     @Volatile private var dlnaLocalServer: LanMediaServer? = null
+    @Volatile private var castHeaderProxy: LocalStreamHeaderProxy? = null
+    @Volatile private var dlnaHeaderProxy: LocalStreamHeaderProxy? = null
     @Volatile private var activeDlnaDevice: DlnaDevice? = null
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -68,6 +69,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
             pendingCast = null
             castLocalServer?.close()
             castLocalServer = null
+            castHeaderProxy?.close()
+            castHeaderProxy = null
             _castState.value = activeDlnaDevice?.let {
                 ScreencastState.Connected(it.device.name)
             } ?: ScreencastState.Idle
@@ -145,7 +148,12 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         }
     }
 
-    override suspend fun castMedia(streamUrl: String, title: String): Result<Unit> =
+    override suspend fun castMedia(
+        streamUrl: String,
+        title: String,
+        mimeType: String,
+        headers: Map<String, String>
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
                 val cast = withContext(Dispatchers.Main) {
@@ -156,19 +164,31 @@ class GoogleDlnaScreencastProvider @Inject constructor(
                 }
                 castLocalServer?.close()
                 castLocalServer = null
+                castHeaderProxy?.close()
+                castHeaderProxy = null
                 val url = when {
-                    streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) ->
-                        streamUrl
+                    streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) -> {
+                        require(!(headers.isNotEmpty() && isDashStream(streamUrl, mimeType))) {
+                            "Los streams DASH con cabeceras de sesión no se pueden adaptar para transmitir."
+                        }
+                        if (headers.isEmpty()) {
+                            streamUrl
+                        } else {
+                            LocalStreamHeaderProxy.forLanCast(headers)
+                                .also { castHeaderProxy = it }
+                                .registerUrl(streamUrl, headers)
+                        }
+                    }
                     streamUrl.startsWith("file://", true) ||
                         streamUrl.startsWith("content://", true) ||
                         streamUrl.startsWith("/") -> {
-                        LanMediaServer.start(context, streamUrl, mimeTypeFor(streamUrl))
-                            .also { castLocalServer = it }
-                            .url
+                            LanMediaServer.start(context, streamUrl, mimeType)
+                                .also { castLocalServer = it }
+                                .url
                     }
                     else -> error("Chromecast requiere una URL HTTP(S) o un archivo local accesible")
                 }
-                pendingCast = PendingCast(url, title, mimeTypeFor(streamUrl))
+                pendingCast = PendingCast(url, title, mimeType)
                 val session = withContext(Dispatchers.Main) {
                     cast.sessionManager.currentCastSession
                 }
@@ -183,6 +203,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
             } catch (error: Exception) {
                 castLocalServer?.close()
                 castLocalServer = null
+                castHeaderProxy?.close()
+                castHeaderProxy = null
                 _castState.value = ScreencastState.Error(error.message ?: "No se pudo preparar el stream para Chromecast")
                 Result.failure(error)
             }
@@ -192,28 +214,44 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         deviceId: String,
         streamUrl: String,
         title: String,
-        mimeType: String
+        mimeType: String,
+        headers: Map<String, String>
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val device = dlnaDevices.value.firstOrNull { it.device.id == deviceId }
                 ?: DlnaDeviceDiscovery.discover(context).firstOrNull { it.device.id == deviceId }
                 ?: error("El dispositivo DLNA ya no está disponible; vuelve a buscar")
-            if (pendingCast != null) {
-                pendingCast = null
-                castLocalServer?.close()
-                castLocalServer = null
+            pendingCast = null
+            castLocalServer?.close()
+            castLocalServer = null
+            castHeaderProxy?.close()
+            castHeaderProxy = null
+            withContext(Dispatchers.Main) {
+                castContext?.sessionManager?.endCurrentSession(true)
             }
             dlnaLocalServer?.close()
             dlnaLocalServer = null
+            dlnaHeaderProxy?.close()
+            dlnaHeaderProxy = null
             val url = when {
-                streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) ->
-                    streamUrl
+                streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) -> {
+                    require(!(headers.isNotEmpty() && isDashStream(streamUrl, mimeType))) {
+                        "Los streams DASH con cabeceras de sesión no se pueden adaptar para transmitir."
+                    }
+                    if (headers.isEmpty()) {
+                        streamUrl
+                    } else {
+                        LocalStreamHeaderProxy.forLanCast(headers)
+                            .also { dlnaHeaderProxy = it }
+                            .registerUrl(streamUrl, headers)
+                    }
+                }
                 streamUrl.startsWith("file://", true) ||
                     streamUrl.startsWith("content://", true) ||
                     streamUrl.startsWith("/") -> {
                     LanMediaServer.start(context, streamUrl, mimeType)
                             .also { dlnaLocalServer = it }
-                        .url
+                            .url
                 }
                 else -> error("DLNA requiere una URL HTTP(S) o un archivo local accesible")
             }
@@ -224,6 +262,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         } catch (error: Exception) {
             dlnaLocalServer?.close()
             dlnaLocalServer = null
+            dlnaHeaderProxy?.close()
+            dlnaHeaderProxy = null
             activeDlnaDevice = null
             _castState.value = ScreencastState.Error(error.message ?: "No se pudo transmitir por DLNA")
             Result.failure(error)
@@ -240,6 +280,10 @@ class GoogleDlnaScreencastProvider @Inject constructor(
             castLocalServer = null
             dlnaLocalServer?.close()
             dlnaLocalServer = null
+            castHeaderProxy?.close()
+            castHeaderProxy = null
+            dlnaHeaderProxy?.close()
+            dlnaHeaderProxy = null
             withContext(Dispatchers.Main) {
                 castContext?.sessionManager?.endCurrentSession(true)
             }
@@ -252,6 +296,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
             pendingCast = null
             castLocalServer?.close()
             castLocalServer = null
+            castHeaderProxy?.close()
+            castHeaderProxy = null
         }
     }
 
@@ -294,23 +340,8 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         val mimeType: String
     )
 
-    private fun mimeTypeFor(raw: String): String {
-        val extension = raw.substringBefore('?').substringBefore('#')
-            .substringAfterLast('.', "")
-            .lowercase(Locale.ROOT)
-        val contentMimeType = if (raw.startsWith("content://", true)) {
-            runCatching { context.contentResolver.getType(Uri.parse(raw)) }.getOrNull()
-        } else {
-            null
-        }
-        return when (extension) {
-            "m3u8" -> "application/vnd.apple.mpegurl"
-            "mpd" -> "application/dash+xml"
-            "webm" -> "video/webm"
-            "mov" -> "video/quicktime"
-            "mkv" -> "video/x-matroska"
-            "mp4", "m4v" -> "video/mp4"
-            else -> contentMimeType ?: "video/*"
-        }
-    }
+    private fun isDashStream(rawUrl: String, mimeType: String): Boolean =
+        mimeType.contains("dash+xml", ignoreCase = true) ||
+            rawUrl.substringBefore('?').substringBefore('#')
+                .endsWith(".mpd", ignoreCase = true)
 }

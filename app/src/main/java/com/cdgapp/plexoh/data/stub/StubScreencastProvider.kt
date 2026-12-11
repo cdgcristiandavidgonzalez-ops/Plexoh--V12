@@ -24,14 +24,20 @@ class StubScreencastProvider @Inject constructor() : ScreencastProvider {
 
     override suspend fun stopDiscovery() = Unit
 
-    override suspend fun castMedia(streamUrl: String, title: String): Result<Unit> =
+    override suspend fun castMedia(
+        streamUrl: String,
+        title: String,
+        mimeType: String,
+        headers: Map<String, String>
+    ): Result<Unit> =
         Result.failure(UnsupportedOperationException("Screencast desactivado por Feature Flag"))
 
     override suspend fun castToDlnaDevice(
         deviceId: String,
         streamUrl: String,
         title: String,
-        mimeType: String
+        mimeType: String,
+        headers: Map<String, String>
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Screencast desactivado por Feature Flag"))
 
     override suspend fun cancelPendingCast() = Unit

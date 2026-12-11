@@ -1,11 +1,15 @@
 package com.cdgapp.plexoh.ui.screens.browser
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -15,6 +19,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
+import android.webkit.URLUtil
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
@@ -217,10 +222,13 @@ fun PlexohWebView(
     userAgentMode: UserAgentMode,
     isIncognito: Boolean = false,
     onUrlChanged: (String) -> Unit,
+    onUserAgentChanged: (String) -> Unit = {},
     onTitleChanged: (String) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onShieldBlockedNotice: (BlockReason, String) -> Unit,
     onHttpErrorReceived: (Int, String) -> Unit = { _, _ -> },
+    onBrowserDownloadStarted: (String) -> Unit = {},
+    onBrowserDownloadFailed: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val latestConfig = remember { mutableStateOf(shieldConfig) }
@@ -259,6 +267,7 @@ fun PlexohWebView(
             if (wv.settings.userAgentString != ua) {
                 wv.settings.userAgentString = ua
                 pageState.currentUserAgent = ua
+                onUserAgentChanged(ua)
                 if (wv.url != null && wv.url != "about:blank") {
                     wv.reload()
                 }
@@ -279,6 +288,7 @@ fun PlexohWebView(
                 )
                 wv.settings.userAgentString = ua
                 pageState.currentUserAgent = ua
+                onUserAgentChanged(ua)
             }
             controller.loadUrl(targetUrl)
         }
@@ -342,6 +352,63 @@ fun PlexohWebView(
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
+                setDownloadListener { rawUrl, userAgent, contentDisposition, mimeType, _ ->
+                    val downloadUrl = rawUrl?.takeIf { it.isNotBlank() }
+                    val downloadUri = downloadUrl?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (downloadUrl == null || downloadUri == null ||
+                        downloadUri.scheme?.lowercase() !in setOf("http", "https")
+                    ) {
+                        onBrowserDownloadFailed("No se pudo iniciar: enlace de descarga no válido.")
+                        return@setDownloadListener
+                    }
+
+                    val fileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
+                        .substringAfterLast('/')
+                        .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                        .take(180)
+                        .let { if (it.isBlank() || it in setOf(".", "..")) "descarga" else it }
+                    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                    if (manager == null) {
+                        onBrowserDownloadFailed("No está disponible el servicio de descargas de Android.")
+                        return@setDownloadListener
+                    }
+
+                    try {
+                        val request = DownloadManager.Request(downloadUri)
+                            .setTitle(fileName)
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            .setDestinationInExternalPublicDir(
+                                Environment.DIRECTORY_DOWNLOADS,
+                                "Plexoh/$fileName"
+                            )
+                        mimeType?.takeIf { it.isNotBlank() }?.let(request::setMimeType)
+                        userAgent?.takeIf { it.isNotBlank() }?.let {
+                            request.addRequestHeader("User-Agent", it)
+                        }
+                        pageState.currentUrl?.takeIf { it.isNotBlank() }?.let {
+                            request.addRequestHeader("Referer", it)
+                        }
+                        try {
+                            CookieManager.getInstance().getCookie(downloadUrl)
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { request.addRequestHeader("Cookie", it) }
+                        } catch (_: SecurityException) {
+                            DiagnosticLogger.record("BrowserDownload", "No fue posible leer cookies para la descarga")
+                        }
+                        manager.enqueue(request)
+                        onBrowserDownloadStarted(fileName)
+                    } catch (error: SecurityException) {
+                        DiagnosticLogger.record("BrowserDownload", "Permiso denegado al iniciar descarga", error)
+                        onBrowserDownloadFailed("Android denegó el inicio de la descarga.")
+                    } catch (error: IllegalArgumentException) {
+                        DiagnosticLogger.record("BrowserDownload", "Solicitud de descarga no válida", error)
+                        onBrowserDownloadFailed("La solicitud de descarga no es válida.")
+                    } catch (error: IllegalStateException) {
+                        DiagnosticLogger.record("BrowserDownload", "No se pudo acceder al servicio de descargas", error)
+                        onBrowserDownloadFailed("No se pudo iniciar el servicio de descargas de Android.")
+                    }
+                }
+
                 addJavascriptInterface(jsBridge, "PlexohShieldBridge")
 
                 webViewClient = object : WebViewClient() {
@@ -353,6 +420,12 @@ fun PlexohWebView(
                         }
                         pageState.currentUrl = safeUrl
                         pageState.currentHost = DomainUtils.extractHost(safeUrl)
+                        view?.settings?.userAgentString
+                            ?.takeIf(String::isNotBlank)
+                            ?.let {
+                                pageState.currentUserAgent = it
+                                onUserAgentChanged(it)
+                            }
                         onUrlChanged(safeUrl)
                         controller.syncNavigationFlags()
                         view?.evaluateJavascript(buildAntiPopupScript(latestConfig.value), null)
