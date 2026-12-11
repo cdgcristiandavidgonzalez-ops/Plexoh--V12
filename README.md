@@ -39,6 +39,8 @@ La app tiene un unico modulo Gradle (`:app`). Los repositorios y motores reales
 se conectan en `di/EngineModule.kt`. `GoogleDlnaScreencastProvider` implementa
 Chromecast y DLNA; `StubShieldFilterProvider` se usa como dependencia de pruebas.
 Los stubs antiguos no conectados se han retirado.
+El mapa funcional y el estado reciente de cambios se conservan en
+[docs/ARQUITECTURA_Y_ESTADO.md](docs/ARQUITECTURA_Y_ESTADO.md).
 
 ## Requisitos
 
