@@ -5,10 +5,12 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -16,6 +18,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.cdgapp.plexoh.data.preferences.PlexohPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -40,25 +43,8 @@ class PlexohMediaCache @Inject constructor(
     }
 
     fun buildCacheDataSourceFactory(headers: Map<String, String> = emptyMap()): CacheDataSource.Factory {
-        val resolvedUa = headers.entries
-            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-            ?.value
-            ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_USER_AGENT
-        val filteredHeaders = headers.filter { (key, value) ->
-            val lower = key.lowercase()
-            value.isNotBlank() &&
-                lower != "user-agent" &&
-                lower != "range" &&
-                lower != "host" &&
-                lower != "content-length" &&
-                lower != "connection" &&
-                lower != "accept-encoding" &&
-                lower != "transfer-encoding" &&
-                lower != "priority" &&
-                !lower.startsWith("if-") &&
-                !lower.startsWith("sec-")
-        }
+        val resolvedUa = resolveUserAgent(headers)
+        val filteredHeaders = sanitizePlaybackHeaders(headers)
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(resolvedUa)
             .setConnectTimeoutMs(10_000)
@@ -74,6 +60,67 @@ class PlexohMediaCache @Inject constructor(
             .setCache(simpleCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    fun buildDynamicCacheDataSourceFactory(
+        headersProvider: (Uri) -> Map<String, String>
+    ): CacheDataSource.Factory {
+        val dynamicHttpFactory = DataSource.Factory {
+            DynamicHeaderHttpDataSource(headersProvider)
+        }
+        val upstreamFactory = DefaultDataSource.Factory(context, dynamicHttpFactory)
+        return CacheDataSource.Factory()
+            .setCache(simpleCache)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private class DynamicHeaderHttpDataSource(
+        private val headersProvider: (Uri) -> Map<String, String>
+    ) : DataSource {
+        private val transferListeners = mutableListOf<TransferListener>()
+        private var delegate: DefaultHttpDataSource? = null
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            transferListeners.add(transferListener)
+            delegate?.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val resolvedHeaders = headersProvider(dataSpec.uri)
+            val resolvedUa = resolveUserAgent(resolvedHeaders)
+            val filteredHeaders = sanitizePlaybackHeaders(resolvedHeaders)
+            val created = DefaultHttpDataSource.Factory()
+                .setUserAgent(resolvedUa)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setAllowCrossProtocolRedirects(true)
+                .apply {
+                    if (filteredHeaders.isNotEmpty()) {
+                        setDefaultRequestProperties(filteredHeaders)
+                    }
+                }
+                .createDataSource()
+            transferListeners.forEach { created.addTransferListener(it) }
+            delegate = created
+            return created.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            delegate?.read(buffer, offset, length) ?: -1
+
+        override fun getUri(): Uri? = delegate?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            delegate?.responseHeaders ?: Collections.emptyMap()
+
+        override fun close() {
+            try {
+                delegate?.close()
+            } finally {
+                delegate = null
+            }
+        }
     }
 
     suspend fun warmUp() = withContext(Dispatchers.IO) {
@@ -146,8 +193,30 @@ class PlexohMediaCache @Inject constructor(
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         val YOUTUBE_PLAYBACK_HEADERS = mapOf(
-            "Referer" to "https://www.youtube.com/",
-            "Origin" to "https://www.youtube.com"
+            "Referer" to "https://www.youtube.com/"
         )
+
+        private fun resolveUserAgent(headers: Map<String, String>): String =
+            headers.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_USER_AGENT
+
+        private fun sanitizePlaybackHeaders(headers: Map<String, String>): Map<String, String> =
+            headers.filter { (key, value) ->
+                val lower = key.lowercase()
+                value.isNotBlank() &&
+                    lower != "user-agent" &&
+                    lower != "range" &&
+                    lower != "host" &&
+                    lower != "content-length" &&
+                    lower != "connection" &&
+                    lower != "accept-encoding" &&
+                    lower != "transfer-encoding" &&
+                    lower != "priority" &&
+                    !lower.startsWith("if-") &&
+                    !lower.startsWith("sec-")
+            }
     }
 }

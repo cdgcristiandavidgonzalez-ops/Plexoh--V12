@@ -92,8 +92,9 @@ class YouTubeWebSnifferBridge @Inject constructor(
         if (sniffedManifest == null) return null
 
         val manifestUrl = sniffedManifest.url
+        val snifferHeaders = buildSnifferHeaders(cleanUrl)
         val resolvedVariants = withContext(Dispatchers.IO) {
-            buildVariantsFromManifest(cleanUrl, manifestUrl, sniffedManifest.protocol, maxHeight)
+            buildVariantsFromManifest(cleanUrl, manifestUrl, sniffedManifest.protocol, maxHeight, snifferHeaders)
         }
         if (resolvedVariants.isEmpty()) return null
 
@@ -113,7 +114,8 @@ class YouTubeWebSnifferBridge @Inject constructor(
             likeCount = existing?.likeCount,
             viewCount = existing?.viewCount,
             uploaderUrl = existing?.uploaderUrl,
-            relatedItems = existing?.relatedItems.orEmpty()
+            relatedItems = existing?.relatedItems.orEmpty(),
+            httpHeaders = bestVariant.httpHeaders.ifEmpty { existing?.httpHeaders.orEmpty() }
         )
     }
 
@@ -226,7 +228,8 @@ class YouTubeWebSnifferBridge @Inject constructor(
         pageUrl: String,
         manifestUrl: String,
         protocol: StreamProtocol,
-        maxHeight: Int
+        maxHeight: Int,
+        snifferHeaders: Map<String, String> = buildSnifferHeaders(pageUrl)
     ): List<YouTubeVideoVariant> {
         val cookieHeader = cookieManager.getCombinedCookieHeader(pageUrl)
         val body = runCatching {
@@ -272,7 +275,8 @@ class YouTubeWebSnifferBridge @Inject constructor(
                         videoOnly = false,
                         mimeType = MIME_HLS,
                         isAvc = true,
-                        videoOnlyUrl = null
+                        videoOnlyUrl = null,
+                        httpHeaders = snifferHeaders
                     )
                 )
             }
@@ -294,7 +298,8 @@ class YouTubeWebSnifferBridge @Inject constructor(
                         videoOnly = false,
                         mimeType = MIME_DASH,
                         isAvc = true,
-                        videoOnlyUrl = null
+                        videoOnlyUrl = null,
+                        httpHeaders = snifferHeaders
                     )
                 )
             }

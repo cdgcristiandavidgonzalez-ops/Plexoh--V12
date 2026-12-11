@@ -1143,12 +1143,19 @@ class ShortsViewModel @Inject constructor(
 
     fun shouldPreferAvcPlayback(): Boolean = youtubeHubPlaybackManager.shouldPreferAvc()
 
+    private data class PreloadStreamSelection(
+        val videoUrl: String,
+        val audioUrl: String?,
+        val videoHeaders: Map<String, String>,
+        val audioHeaders: Map<String, String>
+    )
+
     private fun resolvePreloadStreamSelection(
         item: ShortVideoItem,
         sources: ShortPlaybackSources,
         state: ShortsUiState,
         isShortsMode: Boolean
-    ): Pair<String, String?> {
+    ): PreloadStreamSelection {
         val preferAvc = shouldPreferAvcPlayback()
         val activeAudio = resolveActiveAudioTrack(item.sourceUrl, sources, state)
         val isNonOriginalAudio = activeAudio != null && !activeAudio.isOriginal
@@ -1175,9 +1182,9 @@ class ShortsViewModel @Inject constructor(
         } else {
             sources.availableVariants.filter { it.videoOnlyUrl != null }
         }
-        val closestVideoOnlyUrl = videoOnlyPool
+        val closestVideoOnlyVariant = videoOnlyPool
             .minByOrNull { abs(it.height - targetHeight) }
-            ?.videoOnlyUrl
+        val closestVideoOnlyUrl = closestVideoOnlyVariant?.videoOnlyUrl
         val variantVideoOnlyUrl = if (preferAvc && variant?.videoOnlyIsAvc == false && avcVideoOnlyPool.isNotEmpty()) {
             null
         } else {
@@ -1199,7 +1206,28 @@ class ShortsViewModel @Inject constructor(
         } else {
             null
         }
-        return videoUrl to audioUrl
+        val defaultHeaders = sources.httpHeaders.takeIf { it.isNotEmpty() }
+            ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+        val videoHeaders = if (useSeparateVideoOnly) {
+            when {
+                variantVideoOnlyUrl != null -> variant?.videoOnlyHttpHeaders
+                closestVideoOnlyUrl != null -> closestVideoOnlyVariant?.videoOnlyHttpHeaders
+                else -> sources.httpHeaders
+            }
+        } else {
+            variant?.httpHeaders
+        }?.takeIf { it.isNotEmpty() } ?: defaultHeaders
+        val audioHeaders = if (audioUrl != null) {
+            activeAudio?.httpHeaders?.takeIf { it.isNotEmpty() } ?: defaultHeaders
+        } else {
+            emptyMap()
+        }
+        return PreloadStreamSelection(
+            videoUrl = videoUrl,
+            audioUrl = audioUrl,
+            videoHeaders = videoHeaders,
+            audioHeaders = audioHeaders
+        )
     }
 
     private fun syncPreloadWindow() {
@@ -1223,19 +1251,20 @@ class ShortsViewModel @Inject constructor(
         val requests = (anchorIndex..windowEnd).mapNotNull { idx ->
             val item = items.getOrNull(idx) ?: return@mapNotNull null
             val sources = state.resolvedSources[item.sourceUrl] ?: return@mapNotNull null
-            val (videoUrl, _) = resolvePreloadStreamSelection(item, sources, state, isShortsMode)
+            val selection = resolvePreloadStreamSelection(item, sources, state, isShortsMode)
             val preferredSubLang = state.selectedSubtitleLanguages[item.sourceUrl]
                 ?: state.hubSettings.preferredSubtitleLanguage.takeIf { it.isNotBlank() }
             YouTubePreloadRequest(
                 sourceUrl = item.sourceUrl,
-                videoUrl = videoUrl,
+                videoUrl = selection.videoUrl,
                 title = item.title,
                 author = item.author,
                 thumbnailUrl = item.thumbnailUrl,
                 index = idx,
                 subtitles = sources.subtitles,
                 enableSubtitles = state.hubSettings.subtitlesEnabled,
-                preferredSubtitleLanguage = preferredSubLang
+                preferredSubtitleLanguage = preferredSubLang,
+                httpHeaders = selection.videoHeaders
             )
         }
         youtubeHubPlaybackManager.updatePreloadWindow(anchorIndex, requests)
@@ -1246,12 +1275,14 @@ class ShortsViewModel @Inject constructor(
         val item = state.items.firstOrNull { it.sourceUrl == url }
             ?: ShortVideoItem(url, "", "", null, 0L, isShort = state.selectedTab == YouTubeHubTab.SHORTS)
         val isShortsMode = item.isShort || state.selectedTab == YouTubeHubTab.SHORTS
-        val (videoUrlToPrefetch, audioUrlToPrefetch) = resolvePreloadStreamSelection(
+        val selection = resolvePreloadStreamSelection(
             item = item,
             sources = sources,
             state = state,
             isShortsMode = isShortsMode
         )
+        val videoUrlToPrefetch = selection.videoUrl
+        val audioUrlToPrefetch = selection.audioUrl
         val prefetchKey = "$videoUrlToPrefetch|${audioUrlToPrefetch.orEmpty()}"
         synchronized(prefetchedStreamKeys) {
             if (!prefetchedStreamKeys.add(prefetchKey)) return
@@ -1264,12 +1295,12 @@ class ShortsViewModel @Inject constructor(
                 }
             }
         }
-        mediaCache.prefetchUrl(videoUrlToPrefetch, headers = PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS)
+        mediaCache.prefetchUrl(videoUrlToPrefetch, headers = selection.videoHeaders)
         if (audioUrlToPrefetch != null) {
             mediaCache.prefetchUrl(
                 url = audioUrlToPrefetch,
                 maxPrefetchBytes = 192_000L,
-                headers = PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+                headers = selection.audioHeaders
             )
         }
     }
@@ -1550,9 +1581,9 @@ class ShortsViewModel @Inject constructor(
         } else {
             sources.availableVariants.filter { it.videoOnlyUrl != null }
         }
-        val closestVideoOnlyUrl = videoOnlyPool
+        val closestVideoOnlyVariant = videoOnlyPool
             .minByOrNull { abs(it.height - targetHeight) }
-            ?.videoOnlyUrl
+        val closestVideoOnlyUrl = closestVideoOnlyVariant?.videoOnlyUrl
         val variantVideoOnlyUrl = if (preferAvc && variant?.videoOnlyIsAvc == false && avcVideoOnlyPool.isNotEmpty()) {
             null
         } else {
@@ -1576,6 +1607,22 @@ class ShortsViewModel @Inject constructor(
         } else {
             null
         }
+        val defaultHeaders = sources.httpHeaders.takeIf { it.isNotEmpty() }
+            ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+        val finalVideoHeaders = if (useSeparateVideoOnly && videoOnlyCandidateUrl != null) {
+            when {
+                variantVideoOnlyUrl != null -> variant?.videoOnlyHttpHeaders
+                closestVideoOnlyUrl != null -> closestVideoOnlyVariant?.videoOnlyHttpHeaders
+                else -> sources.httpHeaders
+            }
+        } else {
+            variant?.httpHeaders
+        }?.takeIf { it.isNotEmpty() } ?: defaultHeaders
+        val finalAudioHeaders = if (finalAudioUrl != null) {
+            activeAudio?.httpHeaders?.takeIf { it.isNotEmpty() } ?: defaultHeaders
+        } else {
+            emptyMap()
+        }
         val avcVar = if (useSeparateVideoOnly) {
             avcVideoOnlyPool.firstOrNull()
                 ?: sources.availableVariants.firstOrNull { it.isAvc }
@@ -1595,6 +1642,12 @@ class ShortsViewModel @Inject constructor(
         } else {
             null
         }
+        val avcHeaders = if (avcUrl != null && avcVar != null) {
+            (if (useSeparateVideoOnly && avcVar.videoOnlyUrl != null) avcVar.videoOnlyHttpHeaders else avcVar.httpHeaders)
+                .takeIf { it.isNotEmpty() } ?: defaultHeaders
+        } else {
+            emptyMap()
+        }
         val repeatOne = isShortsPlayback && !state.hubSettings.autoAdvanceShorts
         val preferredSubtitleTag = state.selectedSubtitleLanguages[item.sourceUrl]
             ?: state.hubSettings.preferredSubtitleLanguage.takeIf { it.isNotBlank() }
@@ -1613,7 +1666,10 @@ class ShortsViewModel @Inject constructor(
             playbackSpeed = state.playbackSpeed,
             fallbackAvcVideoUrl = avcUrl,
             fallbackAvcIsVideoOnly = avcIsVideoOnly,
-            fallbackAvcAudioUrl = avcAudioUrl
+            fallbackAvcAudioUrl = avcAudioUrl,
+            videoHeaders = finalVideoHeaders,
+            audioHeaders = finalAudioHeaders,
+            fallbackAvcHeaders = avcHeaders
         )
         viewModelScope.launch {
             runCatching {
@@ -1734,6 +1790,9 @@ class ShortsViewModel @Inject constructor(
                     feedbackMessage = "Reproduciendo audio en segundo plano"
                 )
             }
+            val audioHeaders = activeTrack?.httpHeaders?.takeIf { it.isNotEmpty() }
+                ?: existingSources?.httpHeaders?.takeIf { it.isNotEmpty() }
+                ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
             val metadata = MediaMetadata(
                 sourceUrl = item.sourceUrl,
                 title = item.title,
@@ -1741,7 +1800,7 @@ class ShortsViewModel @Inject constructor(
                 durationSeconds = item.durationSeconds,
                 thumbnailUrl = item.thumbnailUrl,
                 directStreamUrl = audioStreamUrl,
-                playbackHeaders = PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS,
+                playbackHeaders = audioHeaders,
                 isLocalFile = false,
                 codecOrFormatHint = activeTrack?.formatExtension?.uppercase()
             )

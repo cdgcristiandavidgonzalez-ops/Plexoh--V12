@@ -2,10 +2,15 @@ package com.cdgapp.plexoh.data.engines.ytdlp
 
 import android.content.Context
 import com.cdgapp.plexoh.data.diagnostics.DiagnosticLogger
+import com.cdgapp.plexoh.data.network.NetworkConnectivityChecker
 import com.cdgapp.plexoh.data.preferences.PlexohPreferences
+import com.cdgapp.plexoh.domain.model.UpdateCheckInterval
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,15 +25,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
 
 @Singleton
 class YtDlpEngineInitializer @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val preferences: PlexohPreferences
+    private val preferences: PlexohPreferences,
+    private val networkChecker: NetworkConnectivityChecker,
+    baseHttpClient: OkHttpClient
 ) {
     private val initMutex = Mutex()
     private val backgroundUpdateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateCheckScheduled = AtomicBoolean(false)
+    private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
 
     @Volatile
     private var initialized = false
@@ -64,9 +80,12 @@ class YtDlpEngineInitializer @Inject constructor(
 
     suspend fun updateNow(): Pair<YoutubeDL.UpdateStatus?, String> = withContext(Dispatchers.IO) {
         ensureInitialized(triggerBackgroundUpdate = false)
+        if (!networkChecker.isNetworkAvailable()) {
+            error(networkChecker.getNetworkErrorMessage())
+        }
         val channel = resolveUpdateChannel()
         val status = try {
-            YoutubeDL.getInstance().updateYoutubeDL(context, channel)
+            performResilientUpdate(channel)
         } finally {
             preferences.recordUpdateCheckTimestamp(System.currentTimeMillis())
         }
@@ -77,31 +96,187 @@ class YtDlpEngineInitializer @Inject constructor(
     }
 
     private fun scheduleBackgroundUpdateCheckIfNeeded() {
+        val state = preferences.state.value
+        val interval = state.updateCheckInterval
+        if (interval == UpdateCheckInterval.MANUAL || interval.hours <= 0L) return
+        if (!networkChecker.isNetworkAvailable()) return
+
+        val intervalMillis = interval.hours * 3_600_000L
         val now = System.currentTimeMillis()
-        if (now - preferences.state.value.lastUpdateCheckMillis < UPDATE_CHECK_INTERVAL_MILLIS) return
+        if (now - state.lastUpdateCheckMillis < intervalMillis) return
         if (!updateCheckScheduled.compareAndSet(false, true)) return
+
         backgroundUpdateScope.launch {
+            var checkedSuccessfully = false
             try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(context, resolveUpdateChannel())
+                val status = performResilientUpdate(resolveUpdateChannel())
+                checkedSuccessfully = true
                 val newVer = YoutubeDL.getInstance().versionName(context)
                 if (!newVer.isNullOrBlank()) {
                     _versionName.value = newVer
                 }
                 if (status == YoutubeDL.UpdateStatus.DONE) {
-                    DiagnosticLogger.record("yt-dlp", "Actualizado en segundo plano a ${newVer ?: "última versión"}")
+                    DiagnosticLogger.record(
+                        "yt-dlp",
+                        "Actualizado en segundo plano a ${newVer ?: "última versión"}"
+                    )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
+                // Evitar reintentos continuos ante rate-limit o errores transitorios
+                checkedSuccessfully = true
                 DiagnosticLogger.record("yt-dlp", "Actualización en segundo plano omitida", err)
             } finally {
-                preferences.recordUpdateCheckTimestamp(System.currentTimeMillis())
+                if (checkedSuccessfully) {
+                    preferences.recordUpdateCheckTimestamp(System.currentTimeMillis())
+                }
                 updateCheckScheduled.set(false)
             }
         }
     }
 
+    private fun performResilientUpdate(channel: YoutubeDL.UpdateChannel): YoutubeDL.UpdateStatus {
+        val currentVersion = YoutubeDL.getInstance().versionName(context)?.trim()
+        val latestTag = fetchLatestReleaseTagWithoutRateLimit(channel)
+        if (!latestTag.isNullOrBlank() &&
+            !currentVersion.isNullOrBlank() &&
+            versionsMatch(currentVersion, latestTag)
+        ) {
+            return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+        }
+
+        return try {
+            YoutubeDL.getInstance().updateYoutubeDL(context, channel)
+                ?: YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+        } catch (err: Throwable) {
+            if (isGitHubApiLookupFailure(err) && !latestTag.isNullOrBlank()) {
+                if (tryDirectBinaryUpdate(channel, latestTag)) {
+                    return YoutubeDL.UpdateStatus.DONE
+                }
+            }
+            throw err
+        }
+    }
+
+    private fun fetchLatestReleaseTagWithoutRateLimit(channel: YoutubeDL.UpdateChannel): String? {
+        val repoSlug = if (channel == YoutubeDL.UpdateChannel.NIGHTLY) {
+            "yt-dlp/yt-dlp-nightly-builds"
+        } else {
+            "yt-dlp/yt-dlp"
+        }
+        // 1) Redirect directo en github.com (no consume cuota de api.github.com)
+        val redirectTag = runCatching {
+            val req = Request.Builder()
+                .url("https://github.com/$repoSlug/releases/latest")
+                .header("User-Agent", UPDATER_USER_AGENT)
+                .head()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val finalUrl = resp.request.url.toString()
+                val marker = "/releases/tag/"
+                val idx = finalUrl.indexOf(marker)
+                if (idx >= 0) {
+                    finalUrl.substring(idx + marker.length).substringBefore('/').substringBefore('?').trim()
+                        .takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+        if (!redirectTag.isNullOrBlank()) return redirectTag
+
+        // 2) Fallback a GitHub REST API con User-Agent y Accept explícitos
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$repoSlug/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", UPDATER_USER_AGENT)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                JSONObject(body).optString("tag_name").trim().takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
+    private fun tryDirectBinaryUpdate(channel: YoutubeDL.UpdateChannel, tag: String): Boolean {
+        val targetBinary = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
+        if (!targetBinary.isFile) return false
+        val repoSlug = if (channel == YoutubeDL.UpdateChannel.NIGHTLY) {
+            "yt-dlp/yt-dlp-nightly-builds"
+        } else {
+            "yt-dlp/yt-dlp"
+        }
+        val downloadUrl = "https://github.com/$repoSlug/releases/download/$tag/yt-dlp"
+        val tempFile = File(targetBinary.parentFile, "yt-dlp.download.tmp")
+        return runCatching {
+            val req = Request.Builder()
+                .url(downloadUrl)
+                .header("User-Agent", UPDATER_USER_AGENT)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return false
+                val body = resp.body ?: return false
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            if (!isValidZipAppBinary(tempFile)) {
+                tempFile.delete()
+                return false
+            }
+            tempFile.setExecutable(true, false)
+            if (!tempFile.renameTo(targetBinary)) {
+                tempFile.copyTo(targetBinary, overwrite = true)
+                tempFile.delete()
+                targetBinary.setExecutable(true, false)
+            }
+            true
+        }.getOrElse {
+            tempFile.delete()
+            false
+        }
+    }
+
+    private fun isValidZipAppBinary(file: File): Boolean {
+        if (!file.isFile || file.length() < 1_000_000L) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(2)
+                input.read(header) == 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun isGitHubApiLookupFailure(err: Throwable): Boolean {
+        var current: Throwable? = err
+        var depth = 0
+        while (current != null && depth < 10) {
+            if (current is FileNotFoundException ||
+                current.message?.contains("api.github.com", ignoreCase = true) == true
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun versionsMatch(installed: String, remoteTag: String): Boolean {
+        val normInstalled = installed.trim().removePrefix("v").lowercase()
+        val normRemote = remoteTag.trim().removePrefix("v").lowercase()
+        return normInstalled == normRemote ||
+            normInstalled.startsWith(normRemote) ||
+            normRemote.startsWith(normInstalled)
+    }
+
     companion object {
-        private const val UPDATE_CHECK_INTERVAL_MILLIS = 24 * 60 * 60 * 1000L
+        private const val UPDATER_USER_AGENT = "PlexohUpdater/1.0 (Android)"
     }
 }

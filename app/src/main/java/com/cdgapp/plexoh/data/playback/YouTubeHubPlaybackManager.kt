@@ -56,7 +56,8 @@ data class YouTubePreloadRequest(
     val index: Int,
     val subtitles: List<YouTubeSubtitleTrack> = emptyList(),
     val enableSubtitles: Boolean = false,
-    val preferredSubtitleLanguage: String? = null
+    val preferredSubtitleLanguage: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 data class YouTubeHubNowPlaying(
@@ -98,8 +99,29 @@ class YouTubeHubPlaybackManager @Inject constructor(
     private val newPipeMediaEngine: NewPipeMediaEngine
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val streamHeadersByUrl = ConcurrentHashMap<String, Map<String, String>>()
+
+    @Volatile
+    private var activePlaybackHeaders: Map<String, String> = emptyMap()
+
+    private fun registerStreamHeaders(url: String?, headers: Map<String, String>) {
+        val clean = url?.trim()?.takeIf { it.isNotBlank() } ?: return
+        if (streamHeadersByUrl.size >= 160 && !streamHeadersByUrl.containsKey(clean)) {
+            streamHeadersByUrl.keys.firstOrNull()?.let { streamHeadersByUrl.remove(it) }
+        }
+        streamHeadersByUrl[clean] = headers.takeIf { it.isNotEmpty() }
+            ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+    }
+
+    private fun resolveHeadersForUri(uri: Uri): Map<String, String> {
+        val uriString = uri.toString()
+        streamHeadersByUrl[uriString]?.takeIf { it.isNotEmpty() }?.let { return it }
+        activePlaybackHeaders.takeIf { it.isNotEmpty() }?.let { return it }
+        return PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+    }
+
     private val mediaSourceFactory = DefaultMediaSourceFactory(
-        mediaCache.buildCacheDataSourceFactory(PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS)
+        mediaCache.buildDynamicCacheDataSourceFactory(::resolveHeadersForUri)
     )
     private val loadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(8_000, 30_000, 150, 500)
@@ -211,6 +233,12 @@ class YouTubeHubPlaybackManager @Inject constructor(
     private var lastAudioUrl: String? = null
 
     @Volatile
+    private var lastVideoHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var lastAudioHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
     private var lastRepeatOne: Boolean = false
 
     @Volatile
@@ -232,6 +260,9 @@ class YouTubeHubPlaybackManager @Inject constructor(
     private var fallbackAvcAudioUrl: String? = null
 
     @Volatile
+    private var fallbackAvcHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
     private var attemptedAvcFallbackForUrl: String? = null
 
     @Volatile
@@ -248,6 +279,9 @@ class YouTubeHubPlaybackManager @Inject constructor(
 
     @Volatile
     private var http403RetriedUrl: String? = null
+
+    @Volatile
+    private var http403RetryCountForUrl: Int = 0
 
     @Volatile
     private var http403RetryJob: Job? = null
@@ -309,6 +343,7 @@ class YouTubeHubPlaybackManager @Inject constructor(
                         networkRetryCountForUrl = 0
                         surfaceRetryCountForUrl = 0
                         http403RetriedUrl = null
+                        http403RetryCountForUrl = 0
                         _state.update { it.copy(firstFrameRenderedForUrl = it.nowPlaying?.sourceUrl) }
                     }
 
@@ -347,6 +382,7 @@ class YouTubeHubPlaybackManager @Inject constructor(
                             } else {
                                 null
                             }
+                            val targetFallbackAudioHeaders = if (fallbackAudio != null) lastAudioHeaders else emptyMap()
                             playInternal(
                                 item = item,
                                 videoUrl = fallbackUrl,
@@ -362,7 +398,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
                                 fallbackAvcVideoUrl = null,
                                 fallbackAvcIsVideoOnly = false,
                                 fallbackAvcAudioUrl = null,
-                                resetNetworkRetry = true
+                                videoHeaders = fallbackAvcHeaders,
+                                audioHeaders = targetFallbackAudioHeaders,
+                                fallbackAvcHeaders = emptyMap(),
+                                resetNetworkRetry = true,
+                                resetHttp403Retry = false
                             )
                             return
                         }
@@ -386,6 +426,8 @@ class YouTubeHubPlaybackManager @Inject constructor(
                             } else {
                                 lastAudioUrl
                             }
+                            val targetVideoHeaders = if (useAvcFallback) fallbackAvcHeaders else lastVideoHeaders
+                            val targetAudioHeaders = if (targetAudioUrl != null) lastAudioHeaders else emptyMap()
                             DiagnosticLogger.record(
                                 "YouTubeHub/Media3",
                                 "Fallo transitorio de superficie/codec (${error.errorCodeName}); recuperando intento $attempt/2",
@@ -411,7 +453,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
                                         fallbackAvcVideoUrl = if (useAvcFallback) null else fallbackAvcUrl,
                                         fallbackAvcIsVideoOnly = if (useAvcFallback) false else fallbackAvcIsVideoOnly,
                                         fallbackAvcAudioUrl = if (useAvcFallback) null else fallbackAvcAudioUrl,
-                                        resetNetworkRetry = false
+                                        videoHeaders = targetVideoHeaders,
+                                        audioHeaders = targetAudioHeaders,
+                                        fallbackAvcHeaders = if (useAvcFallback) emptyMap() else fallbackAvcHeaders,
+                                        resetNetworkRetry = false,
+                                        resetHttp403Retry = false
                                     )
                                 }
                             }
@@ -451,35 +497,76 @@ class YouTubeHubPlaybackManager @Inject constructor(
                                         fallbackAvcVideoUrl = fallbackAvcUrl,
                                         fallbackAvcIsVideoOnly = fallbackAvcIsVideoOnly,
                                         fallbackAvcAudioUrl = fallbackAvcAudioUrl,
-                                        resetNetworkRetry = false
+                                        videoHeaders = lastVideoHeaders,
+                                        audioHeaders = lastAudioHeaders,
+                                        fallbackAvcHeaders = fallbackAvcHeaders,
+                                        resetNetworkRetry = false,
+                                        resetHttp403Retry = false
                                     )
                                 }
                             }
                             return
                         }
-                        if (mediaCache.isHttp403Error(error) &&
+                        val canRetry403 = mediaCache.isHttp403Error(error) &&
                             item != null &&
-                            http403RetriedUrl != item.sourceUrl
-                        ) {
+                            (http403RetriedUrl != item.sourceUrl || http403RetryCountForUrl < 2)
+                        if (canRetry403 && item != null) {
+                            val attempt = if (http403RetriedUrl == item.sourceUrl) {
+                                http403RetryCountForUrl + 1
+                            } else {
+                                1
+                            }
                             http403RetriedUrl = item.sourceUrl
+                            http403RetryCountForUrl = attempt
                             val resumeMs = player.currentPosition.coerceAtLeast(0L)
                             DiagnosticLogger.record(
                                 "YouTubeHub/Media3",
-                                "HTTP 403 detectado; invalidando caché y re-resolviendo stream fresco (1 reintento)",
+                                "HTTP 403 detectado (intento $attempt/2); invalidando caché/preload y re-resolviendo stream fresco",
                                 error
                             )
                             mediaCache.removeCachedUrl(lastVideoUrl)
                             mediaCache.removeCachedUrl(lastAudioUrl)
+                            lastVideoUrl?.let { streamHeadersByUrl.remove(it) }
+                            lastAudioUrl?.let { streamHeadersByUrl.remove(it) }
+                            evictPreloadEntriesForSourceUrl(item.sourceUrl)
                             _state.update { it.copy(isBuffering = true, errorMessage = null) }
                             http403RetryJob?.cancel()
                             http403RetryJob = scope.launch {
-                                newPipeMediaEngine.resolveShortPlaybackSources(item.sourceUrl, forceRefresh = true)
+                                val refreshResult = if (attempt == 1) {
+                                    newPipeMediaEngine.resolveShortPlaybackSources(item.sourceUrl, forceRefresh = true)
+                                } else {
+                                    newPipeMediaEngine.enrichPlaybackSourcesWithYtDlp(item.sourceUrl, null)
+                                        .recoverCatching {
+                                            newPipeMediaEngine.resolveShortPlaybackSources(item.sourceUrl, forceRefresh = true)
+                                                .getOrThrow()
+                                        }
+                                }
+                                refreshResult
                                     .onSuccess { fresh ->
                                         if (lastPlaybackItem?.sourceUrl == item.sourceUrl) {
+                                            val preferAvc = shouldPreferAvc()
+                                            val selectedVariant = fresh.availableVariants
+                                                .filter { !preferAvc || it.isAvc }
+                                                .ifEmpty { fresh.availableVariants }
+                                                .firstOrNull()
+                                            val targetVideoUrl = selectedVariant?.videoUrl ?: fresh.videoUrl
+                                            val targetVideoOnly = selectedVariant?.videoOnly ?: fresh.videoOnly
+                                            val targetAudioUrl = if (targetVideoOnly) fresh.audioUrl else null
+                                            val targetVideoHeaders = selectedVariant?.httpHeaders?.takeIf { it.isNotEmpty() }
+                                                ?: fresh.httpHeaders
+                                            val targetAudioHeaders = if (targetVideoOnly) {
+                                                fresh.availableAudioTracks
+                                                    .firstOrNull { it.audioUrl == targetAudioUrl }
+                                                    ?.httpHeaders
+                                                    ?.takeIf { it.isNotEmpty() }
+                                                    ?: fresh.httpHeaders
+                                            } else {
+                                                emptyMap()
+                                            }
                                             playInternal(
                                                 item = item,
-                                                videoUrl = fresh.videoUrl,
-                                                audioUrl = if (fresh.videoOnly) fresh.audioUrl else null,
+                                                videoUrl = targetVideoUrl,
+                                                audioUrl = targetAudioUrl,
                                                 positionMillis = resumeMs,
                                                 repeatOne = lastRepeatOne,
                                                 subtitles = fresh.subtitles,
@@ -491,7 +578,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
                                                 fallbackAvcVideoUrl = null,
                                                 fallbackAvcIsVideoOnly = false,
                                                 fallbackAvcAudioUrl = null,
-                                                resetNetworkRetry = true
+                                                videoHeaders = targetVideoHeaders,
+                                                audioHeaders = targetAudioHeaders,
+                                                fallbackAvcHeaders = emptyMap(),
+                                                resetNetworkRetry = true,
+                                                resetHttp403Retry = false
                                             )
                                         }
                                     }
@@ -581,7 +672,10 @@ class YouTubeHubPlaybackManager @Inject constructor(
         playbackSpeed: Float = _state.value.playbackSpeed,
         fallbackAvcVideoUrl: String? = null,
         fallbackAvcIsVideoOnly: Boolean = false,
-        fallbackAvcAudioUrl: String? = null
+        fallbackAvcAudioUrl: String? = null,
+        videoHeaders: Map<String, String> = emptyMap(),
+        audioHeaders: Map<String, String> = emptyMap(),
+        fallbackAvcHeaders: Map<String, String> = emptyMap()
     ): Result<Unit> = playInternal(
         item = item,
         videoUrl = videoUrl,
@@ -597,7 +691,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
         fallbackAvcVideoUrl = fallbackAvcVideoUrl,
         fallbackAvcIsVideoOnly = fallbackAvcIsVideoOnly,
         fallbackAvcAudioUrl = fallbackAvcAudioUrl,
-        resetNetworkRetry = true
+        videoHeaders = videoHeaders,
+        audioHeaders = audioHeaders,
+        fallbackAvcHeaders = fallbackAvcHeaders,
+        resetNetworkRetry = true,
+        resetHttp403Retry = true
     )
 
     private fun playInternal(
@@ -615,7 +713,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
         fallbackAvcVideoUrl: String?,
         fallbackAvcIsVideoOnly: Boolean,
         fallbackAvcAudioUrl: String?,
-        resetNetworkRetry: Boolean
+        videoHeaders: Map<String, String> = emptyMap(),
+        audioHeaders: Map<String, String> = emptyMap(),
+        fallbackAvcHeaders: Map<String, String> = emptyMap(),
+        resetNetworkRetry: Boolean,
+        resetHttp403Retry: Boolean = false
     ): Result<Unit> {
         return try {
         coordinationBus.onYouTubePlaybackStarted()
@@ -629,6 +731,11 @@ class YouTubeHubPlaybackManager @Inject constructor(
         if (!isSameVideo) {
             attemptedAvcFallbackForUrl = null
         }
+        if (!isSameVideo || resetHttp403Retry) {
+            http403RetryJob?.cancel()
+            http403RetriedUrl = null
+            http403RetryCountForUrl = 0
+        }
         val isAlreadyPreparedSameStream = isSameVideo &&
             lastVideoUrl == videoUrl &&
             lastAudioUrl == audioUrl &&
@@ -638,6 +745,8 @@ class YouTubeHubPlaybackManager @Inject constructor(
         lastPlaybackItem = item
         lastVideoUrl = videoUrl
         lastAudioUrl = audioUrl
+        lastVideoHeaders = videoHeaders
+        lastAudioHeaders = audioHeaders
         lastRepeatOne = repeatOne
         lastSubtitles = subtitles
         lastAudioTrackId = activeAudioTrackId
@@ -645,6 +754,13 @@ class YouTubeHubPlaybackManager @Inject constructor(
         fallbackAvcUrl = fallbackAvcVideoUrl
         this.fallbackAvcIsVideoOnly = fallbackAvcIsVideoOnly
         this.fallbackAvcAudioUrl = fallbackAvcAudioUrl
+        this.fallbackAvcHeaders = fallbackAvcHeaders
+
+        activePlaybackHeaders = videoHeaders.ifEmpty { audioHeaders }.ifEmpty { PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS }
+        registerStreamHeaders(videoUrl, videoHeaders)
+        registerStreamHeaders(audioUrl, audioHeaders)
+        registerStreamHeaders(fallbackAvcVideoUrl, fallbackAvcHeaders)
+
         val clampedSpeed = playbackSpeed.coerceIn(0.25f, 3f)
         val resolvedSubLang = resolvePreferredSubtitleTag(subtitles, preferredSubtitleLanguage)
 
@@ -807,13 +923,17 @@ class YouTubeHubPlaybackManager @Inject constructor(
         backgroundSkipJob = scope.launch {
             newPipeMediaEngine.resolveShortPlaybackSources(target.sourceUrl)
                 .onSuccess { sources ->
+                    val audioUrl = if (sources.videoOnly) sources.audioUrl else null
+                    val audioHeaders = if (audioUrl != null) sources.httpHeaders else emptyMap()
                     play(
                         item = target,
                         videoUrl = sources.videoUrl,
-                        audioUrl = if (sources.videoOnly) sources.audioUrl else null,
+                        audioUrl = audioUrl,
                         positionMillis = 0L,
                         repeatOne = false,
-                        subtitles = sources.subtitles
+                        subtitles = sources.subtitles,
+                        videoHeaders = sources.httpHeaders,
+                        audioHeaders = audioHeaders
                     )
                 }
         }
@@ -1044,6 +1164,7 @@ class YouTubeHubPlaybackManager @Inject constructor(
         }
 
         desiredByKey.forEach { (key, req) ->
+            registerStreamHeaders(req.videoUrl, req.httpHeaders)
             if (!trackedPreloadEntries.containsKey(key)) {
                 val resolvedSubLang = resolvePreferredSubtitleTag(req.subtitles, req.preferredSubtitleLanguage)
                 val subtitleConfigs = buildSubtitleConfigs(
@@ -1081,6 +1202,23 @@ class YouTubeHubPlaybackManager @Inject constructor(
                 holder.manager.setCurrentPlayingIndex(currentIndex)
                 holder.manager.invalidate()
             }
+        }
+    }
+
+    private fun evictPreloadEntriesForSourceUrl(sourceUrl: String) {
+        val holder = synchronized(playerLock) { preloadHolder }
+        val iterator = trackedPreloadEntries.entries.iterator()
+        var removed = false
+        while (iterator.hasNext()) {
+            val (_, entry) = iterator.next()
+            if (entry.sourceUrl == sourceUrl) {
+                runCatching { holder?.manager?.remove(entry.mediaItem) }
+                iterator.remove()
+                removed = true
+            }
+        }
+        if (removed) {
+            runCatching { holder?.manager?.invalidate() }
         }
     }
 
@@ -1166,6 +1304,9 @@ class YouTubeHubPlaybackManager @Inject constructor(
         networkRetryCountForUrl = 0
         surfaceRetryJob?.cancel()
         surfaceRetryCountForUrl = 0
+        http403RetryJob?.cancel()
+        http403RetriedUrl = null
+        http403RetryCountForUrl = 0
         playerInstance?.let { activePlayer ->
             activePlayer.pause()
             activePlayer.repeatMode = Player.REPEAT_MODE_OFF
@@ -1175,9 +1316,13 @@ class YouTubeHubPlaybackManager @Inject constructor(
         lastPlaybackItem = null
         lastVideoUrl = null
         lastAudioUrl = null
+        lastVideoHeaders = emptyMap()
+        lastAudioHeaders = emptyMap()
+        activePlaybackHeaders = emptyMap()
         fallbackAvcUrl = null
         fallbackAvcIsVideoOnly = false
         fallbackAvcAudioUrl = null
+        fallbackAvcHeaders = emptyMap()
         clearPreloadWindow()
         _state.value = YouTubeHubPlaybackState()
         runCatching {
@@ -1201,12 +1346,15 @@ class YouTubeHubPlaybackManager @Inject constructor(
         backgroundSkipJob?.cancel()
         networkRetryJob?.cancel()
         surfaceRetryJob?.cancel()
+        http403RetryJob?.cancel()
         val (releasedPlayer, releasedHolder) = synchronized(playerLock) {
             val p = playerInstance.also { playerInstance = null }
             val h = preloadHolder.also { preloadHolder = null }
             p to h
         }
         trackedPreloadEntries.clear()
+        streamHeadersByUrl.clear()
+        activePlaybackHeaders = emptyMap()
         runCatching { releasedPlayer?.release() }
         runCatching { releasedHolder?.manager?.release() }
         _state.update { it.copy(isPlaying = false, isBuffering = false, playbackState = Player.STATE_IDLE) }

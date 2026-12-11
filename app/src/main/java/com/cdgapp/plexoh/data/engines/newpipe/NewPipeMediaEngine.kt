@@ -18,10 +18,14 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -130,7 +134,8 @@ data class YouTubeAudioTrack(
     val trackTypeLabel: String? = null,
     val bitrate: Int = 0,
     val formatExtension: String = "m4a",
-    val isOriginal: Boolean = false
+    val isOriginal: Boolean = false,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 data class ShortPlaybackSources(
@@ -147,7 +152,8 @@ data class ShortPlaybackSources(
     val viewCount: Long? = null,
     val uploaderUrl: String? = null,
     val relatedItems: List<ShortVideoItem> = emptyList(),
-    val isMusicContent: Boolean = false
+    val isMusicContent: Boolean = false,
+    val httpHeaders: Map<String, String> = emptyMap()
 )
 
 data class YouTubeVideoVariant(
@@ -157,7 +163,9 @@ data class YouTubeVideoVariant(
     val mimeType: String? = null,
     val isAvc: Boolean = false,
     val videoOnlyUrl: String? = null,
-    val videoOnlyIsAvc: Boolean = isAvc
+    val videoOnlyIsAvc: Boolean = isAvc,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val videoOnlyHttpHeaders: Map<String, String> = httpHeaders
 ) {
     val resolutionLabel: String
         get() = "${height}p"
@@ -179,11 +187,18 @@ class NewPipeMediaEngine @Inject constructor(
     private val initMutex = Mutex()
     private var initialized = false
     private val playbackCache = ConcurrentHashMap<String, CachedPlayback>()
+    private val inFlightPlaybackResolutions = ConcurrentHashMap<String, CompletableDeferred<ShortPlaybackSources>>()
     private val audioUrlCache = ConcurrentHashMap<String, CachedAudioUrl>()
     private val hubCache = ConcurrentHashMap<String, CachedHub>()
     private val pageCursors = ConcurrentHashMap<String, HubPageCursor>()
     private val metadataCache = ConcurrentHashMap<String, CachedMetadata>()
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
+
+    @Volatile
+    private var antiBotBlockedUntilMillis: Long = 0L
+
+    @Volatile
+    private var lastObservedCookieCount: Int = -1
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -247,8 +262,8 @@ class NewPipeMediaEngine @Inject constructor(
     }
 
     override suspend fun extractMetadata(url: String): Result<MediaMetadata> = withContext(Dispatchers.IO) {
-        runCatching {
-            metadataCache[url]?.takeIf { it.isFresh() }?.let { return@runCatching it.value }
+        runCatchingPreserveCancellation {
+            metadataCache[url]?.takeIf { it.isFresh() }?.let { return@runCatchingPreserveCancellation it.value }
             ensureInitialized()
             val info = StreamInfo.getInfo(url.trim())
             val metadata = mapStreamInfoToMetadata(url, info)
@@ -266,14 +281,14 @@ class NewPipeMediaEngine @Inject constructor(
         filterAudioOnly: Boolean,
         pageToken: String?
     ): Result<MediaSearchPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             val cleanQuery = query.trim()
             val cacheKey = "search:${cleanQuery.lowercase(Locale.ROOT)}:$filterAudioOnly"
             ensureInitialized()
             val service = ServiceList.YouTube
             if (pageToken == null) {
                 searchCache[cacheKey]?.takeIf { it.isFresh() }?.let { cached ->
-                    return@runCatching MediaSearchPage(
+                    return@runCatchingPreserveCancellation MediaSearchPage(
                         cached.value,
                         cached.nextPage?.let { registerPageCursor(cacheKey, it) }
                     )
@@ -335,39 +350,46 @@ class NewPipeMediaEngine @Inject constructor(
     }
 
     suspend fun resolveAudioUrl(url: String, forceRefresh: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             val cleanUrl = url.trim()
             if (forceRefresh) {
                 invalidateUrlCaches(cleanUrl)
             } else {
-                audioUrlCache[cleanUrl]?.takeIf { it.isFresh() }?.let { return@runCatching it.value }
+                audioUrlCache[cleanUrl]?.takeIf { it.isFresh() }?.let { return@runCatchingPreserveCancellation it.value }
             }
             ensureInitialized()
 
             var level1Error: Throwable? = null
-            val directAudio = try {
-                val info = StreamInfo.getInfo(cleanUrl)
-                info.audioStreams
-                    .filter { it.isUrl && !it.content.isNullOrBlank() }
-                    .maxByOrNull { it.averageBitrate }
-                    ?.content
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                level1Error = e
-                val reason = when (e) {
-                    is SignInConfirmNotBotException -> "YouTube solicitó verificación anti-bot (SignInConfirmNotBotException)"
-                    is StreamInfo.StreamExtractException -> "NewPipe no pudo extraer streams (StreamExtractException)"
-                    else -> e.message ?: e::class.java.simpleName
+            val directAudio = if (!isAntiBotCooldownActive()) {
+                try {
+                    val info = StreamInfo.getInfo(cleanUrl)
+                    info.audioStreams
+                        .filter { it.isUrl && !it.content.isNullOrBlank() }
+                        .maxByOrNull { it.averageBitrate }
+                        ?.content
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    level1Error = e
+                    if (e is SignInConfirmNotBotException) {
+                        markAntiBotBlocked()
+                    }
+                    val reason = when (e) {
+                        is SignInConfirmNotBotException -> "YouTube solicitó verificación anti-bot (SignInConfirmNotBotException)"
+                        is StreamInfo.StreamExtractException -> "NewPipe no pudo extraer streams (StreamExtractException)"
+                        else -> e.message ?: e::class.java.simpleName
+                    }
+                    DiagnosticLogger.record("MusicPlayer/NewPipe", "Nivel 1 falló para $cleanUrl ($reason); pasando a fallback", e)
+                    null
                 }
-                DiagnosticLogger.record("MusicPlayer/NewPipe", "Nivel 1 falló para $cleanUrl ($reason); pasando a fallback", e)
+            } else {
                 null
             }
 
             if (!directAudio.isNullOrBlank()) {
                 audioUrlCache[cleanUrl] = CachedAudioUrl(directAudio)
                 pruneAudioUrlCache()
-                return@runCatching directAudio
+                return@runCatchingPreserveCancellation directAudio
             }
 
             // Nivel 2: WebView Sniffer en contexto protegido (NonCancellable + 15s timeout)
@@ -429,14 +451,14 @@ class NewPipeMediaEngine @Inject constructor(
         filterShorts: Boolean = false,
         pageToken: String? = null
     ): Result<YouTubeHubPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             val cacheKey = "${categoryQuery.trim().lowercase(Locale.ROOT)}:$filterShorts"
             ensureInitialized()
             val service = ServiceList.YouTube
 
             if (pageToken == null) {
                 hubCache[cacheKey]?.takeIf { it.isFresh() && it.value.isNotEmpty() }?.let { cached ->
-                    return@runCatching YouTubeHubPage(
+                    return@runCatchingPreserveCancellation YouTubeHubPage(
                         cached.value,
                         cached.nextPage?.let { registerPageCursor(cacheKey, it) }
                     )
@@ -905,7 +927,7 @@ class NewPipeMediaEngine @Inject constructor(
         shortsOnly: Boolean,
         pageToken: String? = null
     ): Result<YouTubeHubPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             ensureInitialized()
             val service = ServiceList.YouTube
             val cleanUrl = channelUrl.trim()
@@ -913,7 +935,7 @@ class NewPipeMediaEngine @Inject constructor(
 
             if (pageToken == null) {
                 hubCache[cacheKey]?.takeIf { it.isFresh() && it.value.isNotEmpty() }?.let { cached ->
-                    return@runCatching YouTubeHubPage(
+                    return@runCatchingPreserveCancellation YouTubeHubPage(
                         cached.value,
                         cached.nextPage?.let { registerPageCursor(cacheKey, it) }
                     )
@@ -972,7 +994,7 @@ class NewPipeMediaEngine @Inject constructor(
     }
 
     suspend fun fetchVideoComments(videoUrl: String): Result<YouTubeCommentsPage> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             ensureInitialized()
             val info = CommentsInfo.getInfo(videoUrl.trim())
             val mapped = info.relatedItems
@@ -1006,77 +1028,145 @@ class NewPipeMediaEngine @Inject constructor(
         videoUrl: String,
         forceRefresh: Boolean = false
     ): Result<ShortPlaybackSources> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             val cleanUrl = videoUrl.trim()
             val preferAvc = preferences.state.value.preferAvcCompatibility
+            val cacheKey = "$cleanUrl|avc=$preferAvc"
             if (forceRefresh) {
                 invalidateUrlCaches(cleanUrl)
             } else {
-                playbackCache["$cleanUrl|avc=$preferAvc"]?.takeIf { it.isFresh() }?.let { return@runCatching it.value }
-            }
-            ensureInitialized()
-            val maxPlayerHeight = if (preferAvc) 1080 else 2160
-            var level1Error: Throwable? = null
-            var sources = try {
-                extractNewPipePlaybackSources(cleanUrl, preferAvc, maxPlayerHeight)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                level1Error = e
-                val reason = when (e) {
-                    is SignInConfirmNotBotException -> "SignInConfirmNotBotException"
-                    is StreamInfo.StreamExtractException -> "StreamExtractException"
-                    else -> e::class.java.simpleName
+                playbackCache[cacheKey]?.takeIf { it.isFresh() }?.let {
+                    return@runCatchingPreserveCancellation it.value
                 }
-                DiagnosticLogger.record("NewPipe", "Nivel 1 ($reason) falló para $cleanUrl; pasando a Nivel 2", e)
+                val existingInFlight = inFlightPlaybackResolutions[cacheKey]
+                if (existingInFlight != null) {
+                    try {
+                        return@runCatchingPreserveCancellation existingInFlight.await()
+                    } catch (ce: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                    } catch (_: Throwable) {
+                        // La petición compartida falló; intentamos resolver en esta corrutina
+                    }
+                }
+            }
+
+            val ownDeferred = CompletableDeferred<ShortPlaybackSources>()
+            val activeDeferred = if (!forceRefresh) {
+                inFlightPlaybackResolutions.putIfAbsent(cacheKey, ownDeferred)
+            } else {
                 null
             }
-            var maxResolvedHeight = sources?.availableVariants?.maxOfOrNull { it.height } ?: 0
-            var needsQualityOrFallback = sources == null || maxResolvedHeight <= 360 || sources.availableVariants.isEmpty()
-
-            if (needsQualityOrFallback) {
-                val sniffed = try {
-                    withContext(NonCancellable) {
-                        withTimeoutOrNull(15_000L) {
-                            youtubeWebSnifferBridge.captureManifestStreams(
-                                videoUrl = cleanUrl,
-                                existing = sources,
-                                maxHeight = maxPlayerHeight,
-                                timeoutMs = 15_000L
-                            )
-                        }
-                    }
-                } catch (err: Throwable) {
-                    DiagnosticLogger.record("NewPipe/WebSniffer", "Nivel 2 WebView Sniffer falló para $cleanUrl", err)
-                    null
-                }
-                if (sniffed != null) {
-                    sources = sniffed
-                    maxResolvedHeight = sniffed.availableVariants.maxOfOrNull { it.height } ?: 0
-                    needsQualityOrFallback = maxResolvedHeight <= 360 || sniffed.availableVariants.isEmpty()
-                }
-            }
-
-            if (needsQualityOrFallback) {
-                val upgraded = try {
-                    resolveShortPlaybackViaYtDlp(cleanUrl, preferAvc, maxPlayerHeight, sources)
+            if (activeDeferred != null) {
+                try {
+                    return@runCatchingPreserveCancellation activeDeferred.await()
                 } catch (ce: CancellationException) {
-                    throw ce
-                } catch (err: Exception) {
-                    DiagnosticLogger.record("NewPipe/yt-dlp", "Fallback playback falló para $cleanUrl", err)
-                    null
-                }
-                if (upgraded != null) {
-                    sources = upgraded
-                } else if (sources == null) {
-                    throw (level1Error ?: IllegalStateException("No se pudo resolver el stream de reproducción"))
+                    currentCoroutineContext().ensureActive()
+                } catch (_: Throwable) {
                 }
             }
 
-            val finalSources = requireNotNull(sources)
-            playbackCache["$cleanUrl|avc=$preferAvc"] = CachedPlayback(finalSources)
-            prunePlaybackCache()
-            finalSources
+            try {
+                ensureInitialized()
+                val maxPlayerHeight = if (preferAvc) 1080 else 2160
+                var level1Error: Throwable? = null
+                var hitAntiBotBlock = isAntiBotCooldownActive()
+
+                var sources = if (!hitAntiBotBlock) {
+                    try {
+                        extractNewPipePlaybackSources(cleanUrl, preferAvc, maxPlayerHeight)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        level1Error = e
+                        if (e is SignInConfirmNotBotException) {
+                            hitAntiBotBlock = true
+                            markAntiBotBlocked()
+                        }
+                        val reason = when (e) {
+                            is SignInConfirmNotBotException -> "SignInConfirmNotBotException"
+                            is StreamInfo.StreamExtractException -> "StreamExtractException"
+                            else -> e::class.java.simpleName
+                        }
+                        DiagnosticLogger.record("NewPipe", "Nivel 1 ($reason) falló para $cleanUrl; pasando a fallback", e)
+                        null
+                    }
+                } else {
+                    null
+                }
+
+                var maxResolvedHeight = sources?.availableVariants?.maxOfOrNull { it.height } ?: 0
+                var needsQualityOrFallback = sources == null || maxResolvedHeight <= 360 || sources.availableVariants.isEmpty()
+
+                if (hitAntiBotBlock && sources == null) {
+                    // Con bloqueo anti-bot activo en NewPipe, priorizar yt-dlp antes del timeout de 15s en WebView
+                    val ytDlpFirst = try {
+                        resolveShortPlaybackViaYtDlp(cleanUrl, preferAvc, maxPlayerHeight, null)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Exception) {
+                        DiagnosticLogger.record("NewPipe/yt-dlp", "Fallback playback falló para $cleanUrl", err)
+                        null
+                    }
+                    if (ytDlpFirst != null) {
+                        sources = ytDlpFirst
+                        maxResolvedHeight = ytDlpFirst.availableVariants.maxOfOrNull { it.height } ?: 0
+                        needsQualityOrFallback = maxResolvedHeight <= 360 || ytDlpFirst.availableVariants.isEmpty()
+                    }
+                }
+
+                if (needsQualityOrFallback) {
+                    val sniffed = try {
+                        withContext(NonCancellable) {
+                            withTimeoutOrNull(15_000L) {
+                                youtubeWebSnifferBridge.captureManifestStreams(
+                                    videoUrl = cleanUrl,
+                                    existing = sources,
+                                    maxHeight = maxPlayerHeight,
+                                    timeoutMs = 15_000L
+                                )
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
+                        DiagnosticLogger.record("NewPipe/WebSniffer", "Nivel 2 WebView Sniffer falló para $cleanUrl", err)
+                        null
+                    }
+                    if (sniffed != null) {
+                        sources = sniffed
+                        maxResolvedHeight = sniffed.availableVariants.maxOfOrNull { it.height } ?: 0
+                        needsQualityOrFallback = maxResolvedHeight <= 360 || sniffed.availableVariants.isEmpty()
+                    }
+                }
+
+                if (needsQualityOrFallback && !(hitAntiBotBlock && sources != null)) {
+                    val upgraded = try {
+                        resolveShortPlaybackViaYtDlp(cleanUrl, preferAvc, maxPlayerHeight, sources)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Exception) {
+                        DiagnosticLogger.record("NewPipe/yt-dlp", "Fallback playback falló para $cleanUrl", err)
+                        null
+                    }
+                    if (upgraded != null) {
+                        sources = upgraded
+                    } else if (sources == null) {
+                        throw (level1Error ?: IllegalStateException("No se pudo resolver el stream de reproducción"))
+                    }
+                }
+
+                val finalSources = sources
+                    ?: throw (level1Error ?: IllegalStateException("No se pudo resolver el stream de reproducción"))
+                playbackCache[cacheKey] = CachedPlayback(finalSources)
+                prunePlaybackCache()
+                ownDeferred.complete(finalSources)
+                finalSources
+            } catch (t: Throwable) {
+                ownDeferred.completeExceptionally(t)
+                throw t
+            } finally {
+                inFlightPlaybackResolutions.remove(cacheKey, ownDeferred)
+            }
         }
     }
 
@@ -1084,7 +1174,7 @@ class NewPipeMediaEngine @Inject constructor(
         videoUrl: String,
         existing: ShortPlaybackSources? = null
     ): Result<ShortPlaybackSources> = withContext(Dispatchers.IO) {
-        runCatching {
+        runCatchingPreserveCancellation {
             val cleanUrl = videoUrl.trim()
             val preferAvc = preferences.state.value.preferAvcCompatibility
             val maxPlayerHeight = if (preferAvc) 1080 else 2160
@@ -1249,6 +1339,7 @@ class NewPipeMediaEngine @Inject constructor(
         }
         var lastRaw: String? = null
         var lastError: Exception? = null
+        var usedCookieAttempt = false
         val raw = try {
             for ((attemptCookie, clientProfile) in attempts) {
                 val candidate = try {
@@ -1261,6 +1352,7 @@ class NewPipeMediaEngine @Inject constructor(
                 lastRaw = candidate
                 if (hasPlayableStreamsInJson(candidate)) {
                     lastError = null
+                    usedCookieAttempt = attemptCookie != null
                     break
                 }
             }
@@ -1272,6 +1364,12 @@ class NewPipeMediaEngine @Inject constructor(
         val jsonLine = raw.lineSequence().lastOrNull { it.trimStart().startsWith("{") }
             ?: error("yt-dlp no devolvió JSON de streams")
         val json = JSONObject(jsonLine)
+        val rootHeaders = parseYtDlpHeaders(json.optJSONObject("http_headers"))
+        val sessionCookieHeader = if (usedCookieAttempt) {
+            cookieManager.getCombinedCookieHeader(videoUrl)?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val formats = json.optJSONArray("formats") ?: JSONArray()
 
         data class YtVideoCandidate(
@@ -1282,7 +1380,8 @@ class NewPipeMediaEngine @Inject constructor(
             val isAvc: Boolean,
             val codecPriority: Int,
             val bitrate: Double,
-            val mimeType: String?
+            val mimeType: String?,
+            val httpHeaders: Map<String, String>
         )
 
         data class YtAudioCandidate(
@@ -1292,7 +1391,8 @@ class NewPipeMediaEngine @Inject constructor(
             val languagePref: Int,
             val bitrate: Int,
             val ext: String,
-            val isM4a: Boolean
+            val isM4a: Boolean,
+            val httpHeaders: Map<String, String>
         )
 
         val videoCandidates = mutableListOf<YtVideoCandidate>()
@@ -1312,6 +1412,11 @@ class NewPipeMediaEngine @Inject constructor(
             val acodec = f.optString("acodec").trim()
             val ext = f.optString("ext").ifBlank { "mp4" }.lowercase(Locale.ROOT)
             val bitrate = f.optDouble("tbr", f.optDouble("vbr", 0.0)).coerceAtLeast(0.0)
+            val formatHeaders = mergeYtDlpFormatHeaders(
+                rootHeaders = rootHeaders,
+                formatHeaders = parseYtDlpHeaders(f.optJSONObject("http_headers")),
+                cookieHeader = sessionCookieHeader
+            )
 
             val hasVideo = vcodec.isNotBlank() && !vcodec.equals("none", true) && !vcodec.equals("images", true)
             val hasAudio = acodec.isNotBlank() && !acodec.equals("none", true)
@@ -1334,7 +1439,8 @@ class NewPipeMediaEngine @Inject constructor(
                     isAvc = isH264Codec(vcodec),
                     codecPriority = playbackCodecPriority(vcodec, ext == "mp4" || isHls),
                     bitrate = bitrate,
-                    mimeType = mime
+                    mimeType = mime,
+                    httpHeaders = formatHeaders
                 )
                 when {
                     isHls -> hlsVideoCandidates += candidate
@@ -1356,7 +1462,8 @@ class NewPipeMediaEngine @Inject constructor(
                     languagePref = f.optInt("language_preference", 0),
                     bitrate = abr,
                     ext = if (ext == "webm") "webma" else ext,
-                    isM4a = ext == "m4a" || acodec.startsWith("mp4a", true)
+                    isM4a = ext == "m4a" || acodec.startsWith("mp4a", true),
+                    httpHeaders = formatHeaders
                 )
             }
         }
@@ -1369,6 +1476,7 @@ class NewPipeMediaEngine @Inject constructor(
                     val directTopUrl = json.optString("url").trim()
                     if (directTopUrl.startsWith("http://", true) || directTopUrl.startsWith("https://", true)) {
                         val h = json.optInt("height", 720).takeIf { it > 0 } ?: 720
+                        val topHeaders = mergeYtDlpFormatHeaders(rootHeaders, emptyMap(), sessionCookieHeader)
                         videoCandidates += YtVideoCandidate(
                             url = directTopUrl,
                             height = h,
@@ -1377,7 +1485,8 @@ class NewPipeMediaEngine @Inject constructor(
                             isAvc = true,
                             codecPriority = 4,
                             bitrate = 0.0,
-                            mimeType = null
+                            mimeType = null,
+                            httpHeaders = topHeaders
                         )
                     }
                 }
@@ -1416,7 +1525,13 @@ class NewPipeMediaEngine @Inject constructor(
                     mimeType = chosen.mimeType,
                     isAvc = chosen.isAvc,
                     videoOnlyUrl = if (chosen.videoOnly) chosen.url else bestVideoOnly?.url,
-                    videoOnlyIsAvc = if (chosen.videoOnly) chosen.isAvc else bestVideoOnly?.isAvc ?: false
+                    videoOnlyIsAvc = if (chosen.videoOnly) chosen.isAvc else bestVideoOnly?.isAvc ?: false,
+                    httpHeaders = chosen.httpHeaders,
+                    videoOnlyHttpHeaders = if (chosen.videoOnly) {
+                        chosen.httpHeaders
+                    } else {
+                        bestVideoOnly?.httpHeaders ?: chosen.httpHeaders
+                    }
                 )
             }
             .sortedByDescending { it.height }
@@ -1466,7 +1581,8 @@ class NewPipeMediaEngine @Inject constructor(
                 trackTypeLabel = typeLabel,
                 bitrate = best.bitrate,
                 formatExtension = best.ext,
-                isOriginal = isOriginal
+                isOriginal = isOriginal,
+                httpHeaders = best.httpHeaders
             )
         }.distinctBy { it.id }
             .sortedWith(
@@ -1481,6 +1597,9 @@ class NewPipeMediaEngine @Inject constructor(
         val chosenAudioUrl = selectPreferredDefaultAudioUrl(mergedAudioTracks)
             ?: existing?.audioUrl
         val chosenResolution = bestVariant?.resolutionLabel ?: existing?.resolutionLabel ?: "360p"
+        val chosenHeaders = bestVariant?.httpHeaders?.takeIf { it.isNotEmpty() }
+            ?: mergedAudioTracks.firstOrNull()?.httpHeaders?.takeIf { it.isNotEmpty() }
+            ?: existing?.httpHeaders.orEmpty()
         val categories = buildList {
             json.optJSONArray("categories")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -1522,7 +1641,8 @@ class NewPipeMediaEngine @Inject constructor(
                 .ifBlank { json.optString("uploader_url") }
                 .takeIf { it.isNotBlank() && it != "null" },
             relatedItems = existing?.relatedItems.orEmpty(),
-            isMusicContent = detectedMusic
+            isMusicContent = detectedMusic,
+            httpHeaders = chosenHeaders
         )
     }
 
@@ -1553,11 +1673,13 @@ class NewPipeMediaEngine @Inject constructor(
         }.getOrDefault(false)
     }
 
-    private fun executeYtDlpJsonRequest(
+    private suspend fun executeYtDlpJsonRequest(
         videoUrl: String,
         cookieFile: File?,
         playerClients: String? = null
     ): String {
+        currentCoroutineContext().ensureActive()
+        val processId = "np_ytdlp_${UUID.randomUUID()}"
         val req = YoutubeDLRequest(videoUrl).apply {
             addOption("--quiet")
             addOption("--no-warnings")
@@ -1576,7 +1698,65 @@ class NewPipeMediaEngine @Inject constructor(
             }
             cookieFile?.let { addOption("--cookies", it.absolutePath) }
         }
-        return YoutubeDL.getInstance().execute(req).out?.trim().orEmpty()
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }
+            }
+        }
+        return try {
+            YoutubeDL.getInstance().execute(req, processId).out?.trim().orEmpty()
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
+
+    private fun parseYtDlpHeaders(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k).trim()
+            if (k.isNotBlank() && v.isNotBlank()) {
+                out[k] = v
+            }
+        }
+        return out
+    }
+
+    private fun mergeYtDlpFormatHeaders(
+        rootHeaders: Map<String, String>,
+        formatHeaders: Map<String, String>,
+        cookieHeader: String?
+    ): Map<String, String> = buildMap {
+        putAll(rootHeaders)
+        putAll(formatHeaders)
+        if (!cookieHeader.isNullOrBlank() && keys.none { it.equals("Cookie", ignoreCase = true) }) {
+            put("Cookie", cookieHeader)
+        }
+    }
+
+    private fun isAntiBotCooldownActive(): Boolean {
+        val currentCookies = preferences.state.value.importedCookiesCount
+        if (lastObservedCookieCount != currentCookies) {
+            lastObservedCookieCount = currentCookies
+            antiBotBlockedUntilMillis = 0L
+            return false
+        }
+        return System.currentTimeMillis() < antiBotBlockedUntilMillis
+    }
+
+    private fun markAntiBotBlocked() {
+        lastObservedCookieCount = preferences.state.value.importedCookiesCount
+        antiBotBlockedUntilMillis = System.currentTimeMillis() + ANTI_BOT_COOLDOWN_MILLIS
+    }
+
+    private inline fun <T> runCatchingPreserveCancellation(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     private fun mergeVariants(
@@ -2196,13 +2376,31 @@ class NewPipeMediaEngine @Inject constructor(
                 builder.post(bodyBytes.toRequestBody(mediaType))
             }
             
-            builder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            val reqHeaders = npReq.headers().orEmpty()
+            val hasExplicitUa = reqHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+            val hasExplicitCookie = reqHeaders.keys.any { it.equals("Cookie", ignoreCase = true) }
+
+            if (!hasExplicitUa) {
+                builder.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+            }
             builder.header("Accept", "*/*")
             builder.header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-            
-            cookieManager.getAuthenticatedYouTubeWebViewCookieHeader(url)?.let { builder.header("Cookie", it) }
 
-            npReq.headers()?.forEach { (k, v) ->
+            val clientName = reqHeaders.entries
+                .firstOrNull { it.key.equals("X-YouTube-Client-Name", ignoreCase = true) }
+                ?.value
+                ?.firstOrNull()
+                ?.trim()
+            val isInnerTubeApi = url.contains("youtubei.googleapis.com", ignoreCase = true)
+            val isWebInnerTubeClient = clientName == null || clientName in setOf("1", "2", "56", "67")
+            if (!hasExplicitCookie && (!isInnerTubeApi || isWebInnerTubeClient)) {
+                cookieManager.getAuthenticatedYouTubeWebViewCookieHeader(url)?.let { builder.header("Cookie", it) }
+            }
+
+            reqHeaders.forEach { (k, v) ->
                 if (v.isNotEmpty()) {
                     builder.header(k, v.joinToString(", "))
                 }
@@ -2230,6 +2428,7 @@ class NewPipeMediaEngine @Inject constructor(
 
     companion object {
         const val VERSION = "v0.27.1"
+        private const val ANTI_BOT_COOLDOWN_MILLIS = 5 * 60 * 1000L
         private const val CACHE_TTL_MILLIS = 5 * 60 * 1000L
         private const val MAX_PLAYBACK_CACHE_ENTRIES = 48
         private const val MAX_HUB_CACHE_ENTRIES = 24

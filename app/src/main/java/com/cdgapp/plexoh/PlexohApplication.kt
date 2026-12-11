@@ -84,9 +84,12 @@ class PlexohApplication : Application(), Configuration.Provider, ImageLoaderFact
                     .ifEmpty { sources.availableVariants }
                     .firstOrNull { !it.videoOnly && it.height >= 360 }
                 val targetVideoUrl = preferredVariant?.videoUrl ?: sources.videoUrl
+                val targetHeaders = preferredVariant?.httpHeaders?.takeIf { it.isNotEmpty() }
+                    ?: sources.httpHeaders.takeIf { it.isNotEmpty() }
+                    ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
                 mediaCache.prefetchUrl(
                     url = targetVideoUrl,
-                    headers = PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
+                    headers = targetHeaders
                 )
             }
         }
