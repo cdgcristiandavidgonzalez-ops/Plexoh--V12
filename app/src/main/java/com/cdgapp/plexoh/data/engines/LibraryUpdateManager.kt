@@ -3,7 +3,9 @@ package com.cdgapp.plexoh.data.engines
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -19,7 +21,10 @@ import androidx.work.WorkerParameters
 import com.cdgapp.plexoh.R
 import com.cdgapp.plexoh.data.engines.newpipe.NewPipeMediaEngine
 import com.cdgapp.plexoh.data.engines.ytdlp.YoutubeDLMediaEngine
+import com.cdgapp.plexoh.data.diagnostics.DiagnosticLogger
 import com.cdgapp.plexoh.data.preferences.PlexohPreferences
+import com.cdgapp.plexoh.data.update.GitHubAppUpdateManager
+import com.cdgapp.plexoh.MainActivity
 import com.cdgapp.plexoh.domain.contracts.ShieldFilterProvider
 import com.cdgapp.plexoh.domain.model.LibraryComponentId
 import com.cdgapp.plexoh.domain.model.LibraryComponentInfo
@@ -83,69 +88,83 @@ class LibraryUpdateManager @Inject constructor(
     suspend fun checkAllUpdates(promptUserIfAvailable: Boolean = true): List<LibraryComponentInfo> =
         withContext(Dispatchers.IO) {
             _isCheckingAll.value = true
-            refreshSnapshot()
+            try {
+                refreshSnapshot()
 
-            val latestYtdlp =
-                fetchLatestGitHubTag("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
-            val latestNewPipe =
-                fetchLatestGitHubTag("https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest")
+                val latestYtdlp =
+                    fetchLatestGitHubTag("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
+                val latestNewPipe =
+                    fetchLatestGitHubTag("https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest")
 
-            val currentYtdlp = youtubeDlEngine.engineStatus.value.version
-            val ytdlpHasUpdate = latestYtdlp != null && !currentYtdlp.contains(latestYtdlp, ignoreCase = true)
-            val newPipeHasUpdate = latestNewPipe != null && !latestNewPipe.equals(NewPipeMediaEngine.VERSION, ignoreCase = true)
+                val currentYtdlp = youtubeDlEngine.engineStatus.value.version
+                val ytdlpHasUpdate = latestYtdlp != null && !currentYtdlp.contains(latestYtdlp, ignoreCase = true)
+                val newPipeHasUpdate =
+                    latestNewPipe != null && !latestNewPipe.equals(NewPipeMediaEngine.VERSION, ignoreCase = true)
 
-            val shieldStats = shieldFilterProvider.filterStats.value
-            val shieldHasExternal = shieldStats.activeSourceLabel.startsWith("http", ignoreCase = true)
+                val shieldStats = shieldFilterProvider.filterStats.value
+                val shieldHasExternal = shieldStats.activeSourceLabel.startsWith("http", ignoreCase = true)
 
-            _components.update { current ->
-                current.map { item ->
-                    when (item.id) {
-                        LibraryComponentId.YTDLP -> item.copy(
-                            currentVersion = youtubeDlEngine.engineStatus.value.version,
-                            latestVersion = latestYtdlp,
-                            hasUpdateAvailable = ytdlpHasUpdate,
-                            statusNote = if (ytdlpHasUpdate) "Nueva versión disponible: $latestYtdlp" else "Al día"
-                        )
-                        LibraryComponentId.NEWPIPE -> item.copy(
-                            latestVersion = latestNewPipe,
-                            hasUpdateAvailable = newPipeHasUpdate,
-                            statusNote = if (newPipeHasUpdate) {
-                                "Nueva release upstream: $latestNewPipe (integrado ${NewPipeMediaEngine.VERSION})"
-                            } else {
-                                "Motor YouTube al día"
-                            }
-                        )
-                        LibraryComponentId.SHIELD_FILTERS -> item.copy(
-                            currentVersion = "${shieldStats.loadedHostRules} reglas",
-                            latestVersion = if (shieldHasExternal) "Lista externa" else null,
-                            hasUpdateAvailable = shieldHasExternal,
-                            statusNote = shieldStats.lastUpdatedLabel
-                        )
-                        else -> item
+                _components.update { current ->
+                    current.map { item ->
+                        when (item.id) {
+                            LibraryComponentId.YTDLP -> item.copy(
+                                currentVersion = youtubeDlEngine.engineStatus.value.version,
+                                latestVersion = latestYtdlp,
+                                hasUpdateAvailable = ytdlpHasUpdate,
+                                statusNote = if (ytdlpHasUpdate) "Nueva versión disponible: $latestYtdlp" else "Al día"
+                            )
+                            LibraryComponentId.NEWPIPE -> item.copy(
+                                latestVersion = latestNewPipe,
+                                hasUpdateAvailable = newPipeHasUpdate,
+                                statusNote = if (newPipeHasUpdate) {
+                                    "Nueva release upstream: $latestNewPipe; requiere una nueva APK"
+                                } else {
+                                    "Motor YouTube al día"
+                                }
+                            )
+                            LibraryComponentId.SHIELD_FILTERS -> item.copy(
+                                currentVersion = "${shieldStats.loadedHostRules} reglas",
+                                latestVersion = if (shieldHasExternal) "Lista externa" else null,
+                                hasUpdateAvailable = shieldHasExternal,
+                                statusNote = shieldStats.lastUpdatedLabel
+                            )
+                            else -> item
+                        }
                     }
                 }
-            }
 
-            _isCheckingAll.value = false
-
-            val updatable = _components.value.filter { it.hasUpdateAvailable && it.canSelfUpdate }
-            if (promptUserIfAvailable && updatable.isNotEmpty()) {
-                _pendingUpdatePrompt.value = updatable
+                val updatable = _components.value.filter { it.hasUpdateAvailable && it.canSelfUpdate }
+                if (promptUserIfAvailable && updatable.isNotEmpty()) {
+                    _pendingUpdatePrompt.value = updatable
+                }
+                preferences.recordUpdateCheckTimestamp(System.currentTimeMillis())
+                _components.value
+            } finally {
+                _isCheckingAll.value = false
             }
-            _components.value
         }
 
     suspend fun updateComponent(id: LibraryComponentId): Result<String> {
         markUpdating(id, true)
-        val result = when (id) {
-            LibraryComponentId.YTDLP -> youtubeDlEngine.updateEngine()
-            LibraryComponentId.SHIELD_FILTERS -> shieldFilterProvider.updateAllFilterLists().map {
-                it.summaryMessage
+        val result = try {
+            when (id) {
+                LibraryComponentId.YTDLP -> youtubeDlEngine.updateEngine()
+                LibraryComponentId.SHIELD_FILTERS -> shieldFilterProvider.updateAllFilterLists().map {
+                    it.summaryMessage
+                }
+                LibraryComponentId.NEWPIPE -> newPipeEngine.updateEngine()
+                LibraryComponentId.FFMPEG ->
+                    Result.success("FFmpeg embebido verificado (${youtubeDlEngine.processorStatus.value.version})")
+                LibraryComponentId.LIBVLC ->
+                    Result.success("LibVLC 3.6.5 verificado (Video VP9/AV1/H.264/HLS)")
+                LibraryComponentId.MEDIA3 ->
+                    Result.success("Media3 ExoPlayer 1.5.1 verificado (Audio Music Hub)")
             }
-            LibraryComponentId.NEWPIPE -> newPipeEngine.updateEngine()
-            LibraryComponentId.FFMPEG -> Result.success("FFmpeg embebido verificado (${youtubeDlEngine.processorStatus.value.version})")
-            LibraryComponentId.LIBVLC -> Result.success("LibVLC 3.6.5 verificado (Video VP9/AV1/H.264/HLS)")
-            LibraryComponentId.MEDIA3 -> Result.success("Media3 ExoPlayer 1.5.1 verificado (Audio Music Hub)")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            markUpdating(id, updating = false)
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
         markUpdating(
             id = id,
@@ -196,6 +215,26 @@ class LibraryUpdateManager @Inject constructor(
         )
     }
 
+    fun ensureScheduledInterval() {
+        val interval = preferences.state.value.updateCheckInterval
+        if (interval == UpdateCheckInterval.MANUAL || interval.hours <= 0L) return
+        val request = PeriodicWorkRequestBuilder<LibraryUpdateCheckWorker>(
+            interval.hours,
+            TimeUnit.HOURS
+        )
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            PERIODIC_WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
+    }
+
     suspend fun checkIfIntervalElapsedAndPrompt() {
         val state = preferences.state.value
         if (!state.firstRunCompleted) return
@@ -203,7 +242,13 @@ class LibraryUpdateManager @Inject constructor(
         if (intervalHours <= 0L) return
         val elapsedMs = System.currentTimeMillis() - state.lastUpdateCheckMillis
         if (elapsedMs >= intervalHours * 3_600_000L) {
-            checkAllUpdates(promptUserIfAvailable = true)
+            try {
+                checkAllUpdates(promptUserIfAvailable = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DiagnosticLogger.record("LibraryUpdater", "No se pudieron comprobar las librerías", error)
+            }
         }
     }
 
@@ -228,18 +273,22 @@ class LibraryUpdateManager @Inject constructor(
         }
     }
 
-    private fun fetchLatestGitHubTag(apiUrl: String): String? = runCatching {
+    private fun fetchLatestGitHubTag(apiUrl: String): String? {
         val req = Request.Builder()
             .url(apiUrl)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "PlexohUpdater/1.0")
             .build()
-        httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body?.string() ?: return null
+        return httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 404) return@use null
+            if (!resp.isSuccessful) {
+                error("GitHub respondió HTTP ${resp.code} al consultar ${req.url.host}.")
+            }
+            val body = resp.body?.string()
+                ?: error("GitHub devolvió una respuesta vacía al consultar ${req.url.host}.")
             JSONObject(body).optString("tag_name").takeIf { it.isNotBlank() }
         }
-    }.getOrNull()
+    }
 
     private fun buildInitialSnapshot(): List<LibraryComponentInfo> = listOf(
         LibraryComponentInfo(
@@ -295,14 +344,43 @@ class LibraryUpdateManager @Inject constructor(
 class LibraryUpdateCheckWorker @AssistedInject constructor(
     @Assisted private val appContext: Context,
     @Assisted params: WorkerParameters,
-    private val libraryUpdateManager: LibraryUpdateManager
+    private val libraryUpdateManager: LibraryUpdateManager,
+    private val appUpdateManager: GitHubAppUpdateManager,
+    private val diagnosticLogger: DiagnosticLogger
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val components = libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = true)
+        val appUpdate = appUpdateManager.checkForUpdate().getOrElse {
+            diagnosticLogger.log("AppUpdater", "No se pudo comprobar la release de Plexoh", it)
+            return Result.retry()
+        }
+        val components = try {
+            libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = false)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            diagnosticLogger.log("LibraryUpdater", "No se pudieron comprobar las librerías", error)
+            return Result.retry()
+        }
         val updatable = components.filter { it.hasUpdateAvailable && it.canSelfUpdate }
-        if (updatable.isNotEmpty()) {
-            notifyUpdatesAvailable(updatable.joinToString(", ") { it.name })
+        for (component in updatable) {
+            libraryUpdateManager.updateComponent(component.id).onFailure {
+                diagnosticLogger.log(
+                    "LibraryUpdater",
+                    "Falló la actualización automática de ${component.name}",
+                    it
+                )
+                return Result.retry()
+            }
+        }
+        if (updatable.isNotEmpty() || appUpdate != null) {
+            val updateNames = buildList {
+                if (appUpdate != null) add("Plexoh ${appUpdate.versionName} (lista para instalar)")
+                if (updatable.isNotEmpty()) {
+                    add("Actualizados: ${updatable.joinToString { it.name }}")
+                }
+            }
+            notifyUpdatesAvailable(updateNames.joinToString(", "))
         }
         return Result.success()
     }
@@ -326,10 +404,19 @@ class LibraryUpdateCheckWorker @AssistedInject constructor(
                 )
             )
         }
+        val openAppIntent = Intent(appContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val contentIntent = PendingIntent.getActivity(
+            appContext,
+            9001,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Actualizaciones de librerías disponibles")
-            .setContentText("Abre Plexoh → Ajustes para actualizar: $names")
+            .setContentTitle("Actualizaciones disponibles")
+            .setContentText("Abre Plexoh → Ajustes para revisar: $names")
+            .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .build()
         nm.notify(9001, notification)

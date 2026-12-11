@@ -10,6 +10,21 @@ plugins {
     alias(libs.plugins.dependency.analysis)
 }
 
+val appVersionName = providers.gradleProperty("plexohVersionName")
+    .orElse("1.0.0")
+    .get()
+    .removePrefix("v")
+val appVersionParts = Regex("""^(\d+)\.(\d+)\.(\d+)$""")
+    .matchEntire(appVersionName)
+    ?.groupValues
+    ?.drop(1)
+    ?.map { it.toLongOrNull() ?: error("Invalid app version: $appVersionName") }
+    ?: error("plexohVersionName must use semantic versioning X.Y.Z")
+val appVersionCode = (appVersionParts[0] * 1_000_000L + appVersionParts[1] * 1_000L + appVersionParts[2])
+    .takeIf { it in 1..2_100_000_000L }
+    ?.toInt()
+    ?: error("plexohVersionName produces an invalid Android versionCode: $appVersionName")
+
 android {
     namespace = "com.cdgapp.plexoh"
     compileSdk = 35
@@ -18,8 +33,8 @@ android {
         applicationId = "com.cdgapp.plexoh"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

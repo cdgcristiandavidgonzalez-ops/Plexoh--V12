@@ -11,6 +11,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.cdgapp.plexoh.data.diagnostics.DiagnosticLogger
 import com.cdgapp.plexoh.data.engines.newpipe.NewPipeMediaEngine
+import com.cdgapp.plexoh.data.engines.LibraryUpdateManager
 import com.cdgapp.plexoh.data.playback.PlexohMediaCache
 import com.cdgapp.plexoh.data.playback.YouTubeHubPlaybackManager
 import com.cdgapp.plexoh.data.preferences.YouTubeHubSettingsStore
@@ -52,10 +53,14 @@ class PlexohApplication : Application(), Configuration.Provider, ImageLoaderFact
     @Inject
     lateinit var youTubeHubPlaybackManager: YouTubeHubPlaybackManager
 
+    @Inject
+    lateinit var libraryUpdateManager: LibraryUpdateManager
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        libraryUpdateManager.ensureScheduledInterval()
         diagnosticLogger.installCrashHandler()
         warmUpYouTubeHubAsync()
     }

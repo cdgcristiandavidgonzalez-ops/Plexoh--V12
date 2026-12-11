@@ -1,12 +1,17 @@
-name: Compilar APK Plexoh Debug-Release
+name: Android CI
 
 on:
   push:
     branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  test-and-build-debug:
     runs-on: ubuntu-latest
 
     steps:
@@ -22,31 +27,14 @@ jobs:
       - name: Permisos a Gradle
         run: chmod +x ./gradlew
 
-      - name: Buscar actualizaciones de librerias
-        run: ./gradlew dependencyUpdates --no-daemon
-        continue-on-error: true
-
-      - name: Guardar reporte de dependencias
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: reporte-dependencias
-          path: build/dependencyUpdates/report.txt
-
-      - name: Decodificar Keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/cdg.jks
-
-      - name: Compilar APK Debug y Release
+      - name: Ejecutar pruebas y compilar Debug
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx6144m -XX:MaxMetaspaceSize=1024m"
-        run: ./gradlew assembleDebug assembleRelease --no-daemon
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
-      - name: Guardar APKs generados
+      - name: Guardar APK Debug
         uses: actions/upload-artifact@v4
         with:
-          name: Plexoh-App-APKs
-          path: "**/build/outputs/apk/**/*.apk"
+          name: Plexoh-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

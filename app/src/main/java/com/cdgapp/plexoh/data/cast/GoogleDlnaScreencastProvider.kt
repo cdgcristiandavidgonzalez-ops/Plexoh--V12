@@ -17,6 +17,9 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +47,7 @@ class GoogleDlnaScreencastProvider @Inject constructor(
     @Volatile private var castLocalServer: LanMediaServer? = null
     @Volatile private var dlnaLocalServer: LanMediaServer? = null
     @Volatile private var activeDlnaDevice: DlnaDevice? = null
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) = Unit
@@ -51,7 +55,7 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             val name = session.castDevice?.friendlyName ?: "Chromecast"
             _castState.value = ScreencastState.Connected(name)
-            loadPendingCast(session)
+            mainScope.launch { loadPendingCast(session) }
         }
 
         override fun onSessionStartFailed(session: CastSession, error: Int) {
@@ -74,7 +78,7 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             val name = session.castDevice?.friendlyName ?: "Chromecast"
             _castState.value = ScreencastState.Connected(name)
-            loadPendingCast(session)
+            mainScope.launch { loadPendingCast(session) }
         }
 
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
@@ -89,7 +93,7 @@ class GoogleDlnaScreencastProvider @Inject constructor(
         var castError: Exception? = null
         val cast = try {
             withContext(Dispatchers.Main) {
-                CastContext.getSharedInstance(context).also {
+                (castContext ?: CastContext.getSharedInstance(context)).also {
                     castContext = it
                     registerCastListener(it)
                 }
@@ -102,10 +106,14 @@ class GoogleDlnaScreencastProvider @Inject constructor(
             val devices = DlnaDeviceDiscovery.discover(context)
             dlnaDevices.value = devices
             _discoveredDlnaDevices.value = devices.map { it.device }
-            if (cast?.sessionManager?.currentCastSession?.isConnected == true) {
-                val session = cast.sessionManager.currentCastSession
+            val castSession = if (cast != null) {
+                withContext(Dispatchers.Main) { cast.sessionManager.currentCastSession }
+            } else {
+                null
+            }
+            if (castSession?.isConnected == true) {
                 _castState.value = ScreencastState.Connected(
-                    session?.castDevice?.friendlyName ?: "Chromecast"
+                    castSession.castDevice?.friendlyName ?: "Chromecast"
                 )
             } else if (activeDlnaDevice != null) {
                 _castState.value = ScreencastState.Connected(
@@ -140,6 +148,12 @@ class GoogleDlnaScreencastProvider @Inject constructor(
     override suspend fun castMedia(streamUrl: String, title: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
+                val cast = withContext(Dispatchers.Main) {
+                    (castContext ?: CastContext.getSharedInstance(context)).also {
+                        castContext = it
+                        registerCastListener(it)
+                    }
+                }
                 castLocalServer?.close()
                 castLocalServer = null
                 val url = when {
@@ -156,7 +170,7 @@ class GoogleDlnaScreencastProvider @Inject constructor(
                 }
                 pendingCast = PendingCast(url, title, mimeTypeFor(streamUrl))
                 val session = withContext(Dispatchers.Main) {
-                    castContext?.sessionManager?.currentCastSession
+                    cast.sessionManager.currentCastSession
                 }
                 if (session?.isConnected == true) {
                     withContext(Dispatchers.Main) { loadPendingCast(session) }

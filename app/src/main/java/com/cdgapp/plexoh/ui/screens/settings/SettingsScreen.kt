@@ -203,8 +203,13 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Frecuencia de búsqueda automática (pregunta antes de actualizar):",
+                            text = "Frecuencia de búsqueda automática:",
                             style = MaterialTheme.typography.bodyMedium,
+                            color = PlexohColors.TextSecondary
+                        )
+                        Text(
+                            text = "yt-dlp y las listas Shield pueden actualizarse sin reconstruir la app. NewPipe, FFmpeg, LibVLC y Media3 se actualizan mediante una nueva APK.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = PlexohColors.TextSecondary
                         )
 
@@ -274,6 +279,93 @@ fun SettingsScreen(
                         )
                         if (index < components.lastIndex) {
                             HorizontalDivider(color = PlexohColors.BorderSubtle)
+                        }
+                    }
+
+                    HorizontalDivider(color = PlexohColors.BorderSubtle)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Actualización de Plexoh",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PlexohColors.TextPrimary
+                        )
+                        Text(
+                            text = "Las nuevas versiones se publican en GitHub Releases. Android solicitará confirmación antes de instalar la APK.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PlexohColors.TextSecondary
+                        )
+                        uiState.availableAppUpdate?.let { update ->
+                            Text(
+                                text = "Nueva versión ${update.versionName} disponible",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = PlexohColors.ElectricCyan
+                            )
+                            if (update.releaseNotes.isNotBlank()) {
+                                Text(
+                                    text = update.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PlexohColors.TextSecondary,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { viewModel.installAppUpdate(context) },
+                                enabled = !uiState.isInstallingAppUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PlexohColors.ElectricCyan,
+                                    contentColor = PlexohColors.OnCyan
+                                )
+                            ) {
+                                if (uiState.isInstallingAppUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = PlexohColors.OnCyan
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text("Descargar e instalar", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (uiState.availableAppUpdate == null && uiState.hasCheckedAppUpdate) {
+                            Text(
+                                text = "No se encontró una release más reciente.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PlexohColors.Success
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::checkForAppUpdate,
+                            enabled = !uiState.isCheckingAppUpdate,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, PlexohColors.ElectricCyan),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = PlexohColors.ElectricCyan
+                            )
+                        ) {
+                            if (uiState.isCheckingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = PlexohColors.ElectricCyan
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text("Buscar actualización de Plexoh")
                         }
                     }
                 }

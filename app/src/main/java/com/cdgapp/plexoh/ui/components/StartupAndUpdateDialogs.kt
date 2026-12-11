@@ -46,6 +46,7 @@ import com.cdgapp.plexoh.data.engines.LibraryUpdateManager
 import com.cdgapp.plexoh.domain.model.LibraryComponentId
 import com.cdgapp.plexoh.domain.model.LibraryComponentInfo
 import com.cdgapp.plexoh.ui.theme.PlexohColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -76,12 +77,19 @@ fun FirstRunSetupDialog(libraryUpdateManager: LibraryUpdateManager, onCompleted:
         step = 2
         isChecking = true
         scope.launch {
-            val found = libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = false)
-            components = found
-            found.filter { it.hasUpdateAvailable && it.canSelfUpdate }.forEach {
-                selectedUpdates[it.id] = true
+            try {
+                val found = libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = false)
+                components = found
+                found.filter { it.hasUpdateAvailable && it.canSelfUpdate }.forEach {
+                    selectedUpdates[it.id] = true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                statusResult = error.message ?: "No se pudieron comprobar las librerías."
+            } finally {
+                isChecking = false
             }
-            isChecking = false
         }
     }
 

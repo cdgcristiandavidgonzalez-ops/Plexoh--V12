@@ -1,7 +1,10 @@
 package com.cdgapp.plexoh.ui.screens.settings
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings as AndroidSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.annotation.OptIn
@@ -17,6 +20,8 @@ import com.cdgapp.plexoh.data.playback.PlexohMediaCache
 import com.cdgapp.plexoh.data.preferences.DefaultSearchEngine
 import com.cdgapp.plexoh.data.preferences.PlexohPreferences
 import com.cdgapp.plexoh.data.preferences.PlexohSettingsState
+import com.cdgapp.plexoh.data.update.AppReleaseUpdate
+import com.cdgapp.plexoh.data.update.GitHubAppUpdateManager
 import com.cdgapp.plexoh.domain.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -25,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,7 +38,11 @@ data class SettingsUiState(
     val feedbackMessage: String? = null,
     val showPasteCookiesDialog: Boolean = false,
     val cacheUsageLabel: String = "Calculando...",
-    val isClearingCache: Boolean = false
+    val isClearingCache: Boolean = false,
+    val availableAppUpdate: AppReleaseUpdate? = null,
+    val isCheckingAppUpdate: Boolean = false,
+    val isInstallingAppUpdate: Boolean = false,
+    val hasCheckedAppUpdate: Boolean = false
 )
 
 @HiltViewModel
@@ -43,7 +53,8 @@ class SettingsViewModel @Inject constructor(
     private val cookieManager: PlexohCookieManager,
     private val diagnosticLogger: DiagnosticLogger,
     private val backupManager: PlexohBackupManager,
-    private val mediaCache: PlexohMediaCache
+    private val mediaCache: PlexohMediaCache,
+    private val appUpdateManager: GitHubAppUpdateManager
 ) : ViewModel() {
 
     val settings: StateFlow<PlexohSettingsState> = preferences.state
@@ -58,6 +69,7 @@ class SettingsViewModel @Inject constructor(
     init {
         libraryUpdateManager.refreshSnapshot()
         refreshCacheUsage()
+        checkForAppUpdate()
     }
 
     fun refreshCacheUsage() {
@@ -173,16 +185,26 @@ class SettingsViewModel @Inject constructor(
 
     fun checkLibraryUpdates() {
         viewModelScope.launch {
-            val list = libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = true)
-            val updatesCount = list.count { it.hasUpdateAvailable }
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = if (updatesCount > 0) {
-                        "Se encontraron $updatesCount actualizaciones disponibles"
-                    } else {
-                        "Todas las librerías están al día"
-                    }
-                )
+            try {
+                val list = libraryUpdateManager.checkAllUpdates(promptUserIfAvailable = true)
+                val updatesCount = list.count { it.hasUpdateAvailable }
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = if (updatesCount > 0) {
+                            "Se encontraron $updatesCount actualizaciones disponibles"
+                        } else {
+                            "Todas las librerías están al día"
+                        }
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = error.message ?: "No se pudieron comprobar las librerías."
+                    )
+                }
             }
         }
     }
@@ -195,6 +217,62 @@ class SettingsViewModel @Inject constructor(
                     feedbackMessage = result.getOrElse { err ->
                         err.message ?: "Error al actualizar librería"
                     }
+                )
+            }
+        }
+    }
+
+    fun checkForAppUpdate() {
+        if (_uiState.value.isCheckingAppUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingAppUpdate = true, feedbackMessage = null) }
+            val result = appUpdateManager.checkForUpdate()
+            _uiState.update {
+                it.copy(
+                    isCheckingAppUpdate = false,
+                    availableAppUpdate = result.getOrNull(),
+                    hasCheckedAppUpdate = result.isSuccess,
+                    feedbackMessage = result.exceptionOrNull()?.let { error ->
+                        error.message ?: "No se pudo comprobar la actualización de Plexoh."
+                    }
+                )
+            }
+        }
+    }
+
+    fun installAppUpdate(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            val permissionIntent = Intent(
+                AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(permissionIntent) }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            feedbackMessage = error.message
+                                ?: "No se pudo abrir el permiso para instalar actualizaciones."
+                        )
+                    }
+                }
+            return
+        }
+
+        val update = _uiState.value.availableAppUpdate ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInstallingAppUpdate = true, feedbackMessage = null) }
+            val result = appUpdateManager.downloadAndInstall(update)
+            _uiState.update {
+                it.copy(
+                    isInstallingAppUpdate = false,
+                    feedbackMessage = result.fold(
+                        onSuccess = { "APK descargada. Confirma la instalación en Android." },
+                        onFailure = { error ->
+                            error.message ?: "No se pudo descargar o iniciar la instalación."
+                        }
+                    )
                 )
             }
         }

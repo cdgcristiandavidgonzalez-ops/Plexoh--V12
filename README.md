@@ -11,10 +11,12 @@ administrar una biblioteca local.
 - Deteccion de flujos multimedia, incluyendo manifiestos HLS y DASH.
 - Reproduccion de audio con Media3 y video con LibVLC.
 - Biblioteca, descargas por lotes, copias de seguridad y gestion de cookies.
+- Proyeccion a TV mediante Chromecast y dispositivos DLNA/UPnP.
+- Actualizacion guiada de APK publicadas en GitHub Releases.
 
-La proyeccion a TV (screencast) **no esta implementada**. La app la muestra
-como proxima funcionalidad y el proveedor activo esta deshabilitado. No se
-simula descubrimiento ni reproduccion en dispositivos.
+La implementacion de cast puede requerir validacion adicional en dispositivos
+fisicos. El proveedor activo es `GoogleDlnaScreencastProvider`; no hay
+descubrimiento ni reproduccion simulada en el proveedor Stub.
 
 ## Estructura
 
@@ -30,16 +32,17 @@ app/src/test/    Pruebas unitarias JVM/Robolectric
 ```
 
 La app tiene un unico modulo Gradle (`:app`). Los repositorios y motores reales
-se conectan en `di/EngineModule.kt`. El unico proveedor stub conectado en
-ejecucion es `StubScreencastProvider`; `StubShieldFilterProvider` se usa como
-dependencia de pruebas. Los stubs antiguos no conectados se han retirado.
+se conectan en `di/EngineModule.kt`. `GoogleDlnaScreencastProvider` implementa
+Chromecast y DLNA; `StubShieldFilterProvider` se usa como dependencia de pruebas.
+Los stubs antiguos no conectados se han retirado.
 
 ## Requisitos
 
 - JDK 21.
 - Android SDK con API 35.
-- `app/google-services.json` para la configuracion de Firebase incluida en el
-  proyecto.
+
+Firebase no esta integrado actualmente. No se requiere `google-services.json`
+ni un plugin Google Services para compilar el proyecto.
 
 `local.properties` lo genera Android Studio para cada equipo y no debe
 versionarse.
@@ -52,25 +55,56 @@ versionarse.
 ./gradlew lintDebug detekt ktlintCheck
 ```
 
-La APK Debug se genera en
-`app/build/outputs/apk/debug/`. Actualmente solo se empaqueta `arm64-v8a`, sin
-APK universal. El tamano medido ronda 108 MB; las principales contribuciones
-son LibVLC, FFmpeg/Python de yt-dlp y sus dependencias nativas. Reducirlo de
-forma sustancial requeriria retirar o sustituir alguno de esos motores.
+La APK Debug se genera en `app/build/outputs/apk/debug/`. El proyecto empaqueta
+las variantes `arm64-v8a` y `armeabi-v7a`, sin APK universal. El tamano medido
+ronda 108 MB; las principales contribuciones son LibVLC, FFmpeg/Python de yt-dlp
+y sus dependencias nativas. Reducirlo de forma sustancial requeriria retirar o
+sustituir alguno de esos motores.
 
 `lintDebug` tiene hallazgos pendientes. Detekt y ktlint estan configurados para
 no fallar el build cuando detectan problemas; una ejecucion exitosa no implica
 que esos analisis esten limpios.
 
-La configuracion `release` aun no define firma de distribucion ni minificacion.
-El workflow de GitHub Actions compila y publica como artefacto una APK Debug;
-no constituye un proceso de release.
+## Actualizaciones y distribucion
+
+Dependabot revisa semanalmente las dependencias Gradle y GitHub Actions y abre
+pull requests. El workflow de CI ejecuta pruebas y compila Debug en esos PRs.
+Los cambios Gradle de tipo patch/minor se integran automáticamente si CI pasa;
+los cambios mayores y de GitHub Actions quedan para revisión. Al integrar un
+cambio en `gradle/libs.versions.toml`, GitHub Actions compila las APK Release
+firmadas, incrementa la versión y las publica en GitHub Releases. La compilación
+ocurre en CI; no requiere compilar en el equipo de desarrollo.
+
+La primera publicación requiere ejecutar manualmente el workflow
+`Publish Android release`. Después, los cambios Gradle integrados generan
+nuevas releases automáticamente.
+
+Para publicar APK firmadas, configura los secretos `KEYSTORE_BASE64`,
+`KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` en GitHub Actions. Deben
+corresponder al mismo certificado usado para firmar las instalaciones
+existentes; de lo contrario Android rechazara la actualizacion.
+Configura tambien `DEPENDABOT_AUTOMERGE_TOKEN` como token de GitHub con permisos
+de lectura/escritura para contenidos y pull requests. Se usa solo para integrar
+actualizaciones Gradle patch/minor despues de que CI pase y para que el merge
+dispare el workflow de publicacion.
+
+Plexoh comprueba releases en segundo plano con la frecuencia configurada y
+también desde Ajustes. Si hay una versión más reciente, descarga la APK
+correspondiente a la arquitectura del dispositivo y abre el instalador de
+Android. La instalación requiere autorización para instalar desde esta fuente
+y confirmación del usuario; Android no permite instalaciones silenciosas desde
+GitHub en una app normal.
+
+NewPipeExtractor, FFmpeg, LibVLC y Media3 forman parte de la APK y solo se
+actualizan publicando otra APK. yt-dlp y las listas Shield se pueden actualizar
+en tiempo de ejecución. La firma de cada APK nueva debe coincidir con la de la
+instalación actual.
 
 ## Versiones principales
 
 Las versiones se centralizan en `gradle/libs.versions.toml`. El proyecto usa
 Kotlin, Jetpack Compose, Hilt, Room, DataStore, WorkManager, Media3, LibVLC,
-yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp, Coil y Firebase Analytics.
+yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
 
 ---
 
