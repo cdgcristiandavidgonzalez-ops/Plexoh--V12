@@ -81,7 +81,7 @@ class YoutubeDLMediaEngine @Inject constructor(
 
     override suspend fun updateEngine(): Result<String> = withContext(Dispatchers.IO) {
         _engineStatus.update { it.copy(isUpdating = true) }
-        runCatching {
+        try {
             val (status, newVer) = ytDlpInitializer.updateNow()
             _engineStatus.update {
                 it.copy(
@@ -90,9 +90,13 @@ class YoutubeDLMediaEngine @Inject constructor(
                     lastUpdatedLabel = if (status == YoutubeDL.UpdateStatus.DONE) "Actualizado" else it.lastUpdatedLabel
                 )
             }
-            "Actualizado a $newVer"
-        }.onFailure { err ->
+            Result.success("Actualizado a $newVer")
+        } catch (cancelled: CancellationException) {
+            _engineStatus.update { it.copy(isUpdating = false) }
+            throw cancelled
+        } catch (err: Exception) {
             _engineStatus.update { it.copy(isUpdating = false, lastResultMessage = err.message) }
+            Result.failure(err)
         }
     }
 

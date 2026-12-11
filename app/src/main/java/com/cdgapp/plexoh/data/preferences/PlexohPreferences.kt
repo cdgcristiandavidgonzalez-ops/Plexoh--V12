@@ -30,7 +30,7 @@ data class PlexohSettingsState(
     val wifiOnlyDownloads: Boolean = false,
     val youtubeEngine: YouTubeEnginePreference = YouTubeEnginePreference.NEWPIPE,
     val videoPlayerEngine: VideoPlayerEngine = VideoPlayerEngine.AUTO,
-    val ytdlpChannel: String = "STABLE",
+    val ytdlpChannel: String = "NIGHTLY",
     val updateCheckInterval: UpdateCheckInterval = UpdateCheckInterval.DAYS_7,
     val lastUpdateCheckMillis: Long = 0L,
     val showClipboardCardOnHome: Boolean = true,
@@ -299,7 +299,7 @@ class PlexohPreferences @Inject constructor(
         if (obj.has("wifiOnlyDownloads")) setWifiOnlyDownloads(obj.optBoolean("wifiOnlyDownloads", false))
         enumOrDefaultOrNull<YouTubeEnginePreference>(obj.optString("youtubeEngine"))?.let(::setYouTubeEngine)
         enumOrDefaultOrNull<VideoPlayerEngine>(obj.optString("videoPlayerEngine"))?.let(::setVideoPlayerEngine)
-        if (obj.has("ytdlpChannel")) setYtdlpChannel(obj.optString("ytdlpChannel", "STABLE"))
+        if (obj.has("ytdlpChannel")) setYtdlpChannel(obj.optString("ytdlpChannel", "NIGHTLY"))
         enumOrDefaultOrNull<UpdateCheckInterval>(obj.optString("updateCheckInterval"))?.let(::setUpdateCheckInterval)
         if (obj.has("showClipboardCardOnHome")) setShowClipboardCardOnHome(obj.optBoolean("showClipboardCardOnHome", true))
         if (obj.has("showShortcutsOnHome")) setShowShortcutsOnHome(obj.optBoolean("showShortcutsOnHome", true))
@@ -368,7 +368,7 @@ class PlexohPreferences @Inject constructor(
             wifiOnlyDownloads = prefs.getBoolean(KEY_WIFI_ONLY, false),
             youtubeEngine = ytEngine,
             videoPlayerEngine = vpEngine,
-            ytdlpChannel = prefs.getString(KEY_YTDLP_CHANNEL, "STABLE") ?: "STABLE",
+            ytdlpChannel = prefs.getString(KEY_YTDLP_CHANNEL, "NIGHTLY") ?: "NIGHTLY",
             updateCheckInterval = interval,
             lastUpdateCheckMillis = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L),
             showClipboardCardOnHome = prefs.getBoolean(KEY_SHOW_CLIPBOARD_HOME, true),

@@ -195,7 +195,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
   - Se anadio `CookieManager.getInstance().flush()` en `onPageFinished` y en
     `DisposableEffect.onDispose` (cuando `!isIncognito`) para persistir al instante
     las cookies de inicio de sesion.
-- **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`**
+- **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`, `YtDlpEngineInitializer.kt` y `SettingsScreen.kt`**
   - Se anadio el prefijo `"AUTH_REQUIRED: "` en `wrapActionableErrorIfNeeded` para
     habilitar el boton **"Iniciar sesion"** en Biblioteca y limpiar reintentos
     inutiles sin cookies ante errores explicitos de autenticacion en Instagram.
@@ -344,7 +344,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
   - Reemplazada la etiqueta fija `"Listo (v0.27.0)"` de NewPipe por `NewPipeMediaEngine.VERSION` desde `SystemStatusInfo.newPipeStatus`.
   - Eliminado el metodo y parametro sin uso `toggleAdBlock` / `onToggleAdBlock` de `HomeViewModel` y `HomeHeader`.
 - **`app/src/main/java/com/cdgapp/plexoh/data/engines/ytdlp/YoutubeDLMediaEngine.kt`**
-  - Conectada la preferencia `ytdlpChannel` (`STABLE` / `NIGHTLY`) a `YoutubeDL.getInstance().updateYoutubeDL(context, channel)` tanto en la auto-actualizacion al inicializar como en `updateEngine()`.
+  - Fijado el actualizador a `UpdateChannel.NIGHTLY` para actualizaciones manuales y en segundo plano; se registran en diagnósticos las versiones anterior/nueva y los errores de red o escritura.
 - **`app/src/main/java/com/cdgapp/plexoh/data/engines/LibraryUpdateManager.kt`**
   - Corregido `markUpdating(..., succeeded)` para no marcar como actualizado un componente si la actualizacion fallo (`hasUpdateAvailable` solo se limpia cuando `succeeded == true`).
 - **`app/src/main/java/com/cdgapp/plexoh/ui/screens/settings/SecurityBackupSettingsSection.kt` y `PlexohPreferences.kt`**
@@ -481,7 +481,7 @@ yt-dlp-android/FFmpeg, NewPipeExtractor, OkHttp y Coil.
 ### 15. Deduplicación inteligente y regeneración de miniaturas negras (Plan de mejoras — Fase 4)
 
 - **Normalización canónica y deduplicación pre-análisis (`SocialUrlNormalizer.kt`, `Entities.kt`, `Daos.kt`, `PlexohDatabase.kt`, `DatabaseModule.kt`, `PlexohBackupManager.kt`, `RoomLibraryRepository.kt`, `LibraryRepository.kt`, `MediaModels.kt`, `SocialUrlNormalizerTest.kt`)**
-  - Ampliado `TRACKING_QUERY_PARAMS` en `SocialUrlNormalizer` (`cnvx`, `pp`, `ab_channel`, `is_from_webapp`, `sender_device`), añadido `normalizeForDeduplication` (eliminando también `t`, `time_continue` y `start`), implementado `extractCanonicalMediaKey` para unificar variantes de YouTube (`yt:ID`), Instagram (`ig:SHORTCODE` / `ig:story:ID`), TikTok (`tt:ID` / `tt:short:CODE`) y Facebook (`fb:ID` / `fb:watch:CODE` / `fb:share:...`), y añadida resolución rápida de redirecciones con `OkHttpClient` (`resolveShortShareUrl`) para enlaces cortos `/share/r/`, `/share/v/`, `fb.watch` y `vm.tiktok.com` / `vt.tiktok.com`.
+  - Ampliado `TRACKING_QUERY_PARAMS` en `SocialUrlNormalizer` (`cnvx`, `pp`, `ab_channel`, `is_from_webapp`, `sender_device`), añadido `normalizeForDeduplication` (eliminando también `t`, `time_continue` y `start`), implementado `extractCanonicalMediaKey` para unificar variantes de YouTube (`yt:ID`), Instagram (`ig:SHORTCODE` / `ig:story:ID`), TikTok (`tt:ID` / `tt:short:CODE`) y Facebook (`fb:ID` / `fb:watch:CODE` / `fb:share:...`), y añadida resolución rápida de redirecciones con `OkHttpClient` (`resolveShortShareUrl`) para enlaces cortos de Facebook, TikTok e Instagram (`/share/`).
   - Actualizada `PlexohDatabase` a la **versión 8** con `MIGRATION_7_8` agregando la columna e índice `canonicalMediaKey` en `download_items` y `captured_links`, nuevas consultas canónicas en `DownloadDao` y `CapturedLinkDao`, y respaldo JSON compatible en `PlexohBackupManager`.
 - **Verificación previa en Inicio, Portapapeles, Cola de Captura, Compartir y Descarga Masiva (`CaptureQueueRepository.kt`, `ShareCaptureActivity.kt`, `ClipboardCaptureTrampolineActivity.kt`, `HomeViewModel.kt`, `HomeScreen.kt`, `BulkDownloadViewModel.kt`, `BulkDownloadScreen.kt`)**
   - `HomeViewModel` (`analyzeUrl`, `updateClipboardCandidate`, `downloadClipboardBestNow`) y `CaptureQueueRepository` resuelven enlaces cortos y verifican Biblioteca, cola de descargas y cola de captura antes de invocar `extractMetadata()`, mostrando aviso claro al usuario (`ClipboardSmartCard`, Snackbar y Toasts en `ShareCaptureActivity` / `ClipboardCaptureTrampolineActivity`) sin trabajo de red duplicado.

@@ -3,6 +3,7 @@ package com.cdgapp.plexoh
 import com.cdgapp.plexoh.data.url.SocialUrlNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,6 +22,20 @@ class SocialUrlNormalizerTest {
         assertEquals("https://www.instagram.com/reel/ABC123xyz/", normalized)
         assertEquals("INSTAGRAM", SocialUrlNormalizer.detectPlatform(normalized))
         assertTrue(SocialUrlNormalizer.isSupportedSocialPostUrl(normalized))
+    }
+
+    @Test
+    fun acceptsInstagramShareLinksForRedirectResolutionAndStripsTrackingParams() {
+        val raw = "https://www.instagram.com/share/reel/AbC123/?igsh=abc123&utm_source=copy_link"
+        val normalized = SocialUrlNormalizer.normalize(raw)
+        assertEquals("https://www.instagram.com/share/reel/AbC123/", normalized)
+        assertTrue(SocialUrlNormalizer.isShortShareRedirectCandidate(normalized))
+        assertTrue(SocialUrlNormalizer.isSupportedSocialPostUrl(normalized))
+        assertNull(SocialUrlNormalizer.getNonDownloadableReason(normalized))
+        assertEquals(
+            listOf(normalized),
+            SocialUrlNormalizer.extractAllHttpUrls(raw)
+        )
     }
 
     @Test

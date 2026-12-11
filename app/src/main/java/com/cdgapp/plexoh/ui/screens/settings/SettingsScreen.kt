@@ -227,19 +227,10 @@ fun SettingsScreen(
                         }
 
                         Text(
-                            text = "Canal de yt-dlp:",
+                            text = "Canal de yt-dlp: NIGHTLY (parches rápidos)",
                             style = MaterialTheme.typography.labelMedium,
                             color = PlexohColors.TextSecondary
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("STABLE", "NIGHTLY").forEach { channel ->
-                                SettingsChip(
-                                    selected = settings.ytdlpChannel == channel,
-                                    label = channel,
-                                    onClick = { viewModel.setYtdlpChannel(channel) }
-                                )
-                            }
-                        }
 
                         Button(
                             onClick = viewModel::checkLibraryUpdates,

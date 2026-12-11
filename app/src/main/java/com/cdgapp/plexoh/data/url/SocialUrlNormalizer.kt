@@ -4,6 +4,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -24,6 +25,8 @@ object SocialUrlNormalizer {
     private val URL_EXTRACT_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val YOUTUBE_PATH_ID_REGEX = Regex("""^/(?:shorts|live|embed|v)/([^/?#]+)""", RegexOption.IGNORE_CASE)
     private val INSTAGRAM_POST_REGEX = Regex("""^/(?:reel|reels|p|tv)/([^/?#]+)""", RegexOption.IGNORE_CASE)
+    private val INSTAGRAM_SHARE_REGEX = Regex("""^/share/[^/?#]+""", RegexOption.IGNORE_CASE)
+    private val INSTAGRAM_CANONICAL_POST_REGEX = Regex("""^/(?:reel|p)/[^/?#]+/?$""", RegexOption.IGNORE_CASE)
     private val INSTAGRAM_STORY_REGEX = Regex("""^/stories/[^/?#]+/(\d+)""", RegexOption.IGNORE_CASE)
     private val TIKTOK_VIDEO_REGEX = Regex("""/(?:@[^/?#]+/)?video/(\d+)""", RegexOption.IGNORE_CASE)
     private val TIKTOK_SHORT_PATH_REGEX = Regex("""^/t/([^/?#]+)""", RegexOption.IGNORE_CASE)
@@ -167,11 +170,19 @@ object SocialUrlNormalizer {
             host == "fb.watch" -> true
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.com" ->
                 FACEBOOK_SHARE_REGEX.containsMatchIn(path)
+            isInstagramShareRedirectCandidate(normalized) -> true
             host == "vm.tiktok.com" || host == "vt.tiktok.com" -> true
             host == "tiktok.com" || host.endsWith(".tiktok.com") ->
                 TIKTOK_SHORT_PATH_REGEX.containsMatchIn(path)
             else -> false
         }
+    }
+
+    private fun isInstagramShareRedirectCandidate(rawUrl: String): Boolean {
+        val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.removePrefix("www.") ?: return false
+        return (host == "instagram.com" || host.endsWith(".instagram.com")) &&
+            INSTAGRAM_SHARE_REGEX.containsMatchIn(uri.path.orEmpty().lowercase(Locale.US))
     }
 
     suspend fun resolveShortShareUrl(
@@ -181,13 +192,24 @@ object SocialUrlNormalizer {
         val normalized = normalize(rawUrl)
         if (!isShortShareRedirectCandidate(normalized)) return normalized
         return withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val client = okHttpClient.newBuilder()
                     .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
                     .readTimeout(2_500L, TimeUnit.MILLISECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .build()
+                if (isInstagramShareRedirectCandidate(normalized)) {
+                    val getReq = Request.Builder()
+                        .url(normalized)
+                        .get()
+                        .header("User-Agent", REDIRECT_PROBE_USER_AGENT)
+                        .build()
+                    val finalUrl = client.newCall(getReq).execute().use { resp ->
+                        if (resp.isSuccessful) normalize(resp.request.url.toString()) else null
+                    }
+                    return@withContext finalUrl?.takeIf(::isCanonicalInstagramPostUrl) ?: normalized
+                }
                 val headReq = Request.Builder()
                     .url(normalized)
                     .head()
@@ -198,7 +220,7 @@ object SocialUrlNormalizer {
                 }
                 val normalizedHead = normalize(headFinal)
                 if (!isShortShareRedirectCandidate(normalizedHead) && !isLoginWallRedirect(normalizedHead)) {
-                    return@runCatching normalizedHead
+                    return@withContext normalizedHead
                 }
                 val getReq = Request.Builder()
                     .url(normalized)
@@ -207,11 +229,15 @@ object SocialUrlNormalizer {
                     .header("Range", "bytes=0-1023")
                     .build()
                 val getFinal = client.newCall(getReq).execute().use { resp ->
-                    resp.request.url.toString()
+                    if (resp.isSuccessful) resp.request.url.toString() else normalized
                 }
                 val normalizedGet = normalize(getFinal)
                 if (!isLoginWallRedirect(normalizedGet)) normalizedGet else normalized
-            }.getOrDefault(normalized)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                normalized
+            }
         }
     }
 
@@ -220,6 +246,13 @@ object SocialUrlNormalizer {
         return lower.contains("/login") ||
             lower.contains("/checkpoint") ||
             lower.contains("/accounts/login")
+    }
+
+    private fun isCanonicalInstagramPostUrl(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.removePrefix("www.") ?: return false
+        return (host == "instagram.com" || host.endsWith(".instagram.com")) &&
+            INSTAGRAM_CANONICAL_POST_REGEX.matches(uri.path.orEmpty())
     }
 
     private fun parseQueryParams(rawQuery: String?): Map<String, String> {
@@ -295,6 +328,7 @@ object SocialUrlNormalizer {
             host == "instagram.com" || host.endsWith(".instagram.com") || host == "instagr.am" -> {
                 val isStoryItem = Regex("""/stories/[^/]+/\d+""").containsMatchIn(path)
                 when {
+                    path.startsWith("/share/") -> null
                     path.startsWith("/accounts/") ||
                         path.startsWith("/direct") ||
                         path.startsWith("/challenge") ||
@@ -364,6 +398,7 @@ object SocialUrlNormalizer {
             host == "youtu.be" -> path.trim('/').isNotBlank()
             host == "instagram.com" || host.endsWith(".instagram.com") || host == "instagr.am" ->
                 (host == "instagr.am" && path.trim('/').isNotBlank()) ||
+                    INSTAGRAM_SHARE_REGEX.containsMatchIn(path) ||
                     Regex("""/(reel|reels|p|tv)/[^/]+""").containsMatchIn(path) ||
                     Regex("""/stories/[^/]+/\d+""").containsMatchIn(path)
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" ->
@@ -415,5 +450,5 @@ object SocialUrlNormalizer {
     }
 
     private const val REDIRECT_PROBE_USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 }
