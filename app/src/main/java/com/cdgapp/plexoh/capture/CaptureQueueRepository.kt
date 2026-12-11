@@ -261,9 +261,9 @@ class CaptureQueueRepository @Inject constructor(
                     if ((analysisAttempts[id] ?: 0) >= MAX_ANALYSIS_ATTEMPTS) {
                         -1
                     } else {
-                    val next = (analysisAttempts[id] ?: 0) + 1
-                    analysisAttempts[id] = next
-                    next
+                        val next = (analysisAttempts[id] ?: 0) + 1
+                        analysisAttempts[id] = next
+                        next
                     }
                 }
                 if (attempt == -1) {

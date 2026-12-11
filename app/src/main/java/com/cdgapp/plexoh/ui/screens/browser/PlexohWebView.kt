@@ -457,7 +457,7 @@ fun PlexohWebView(
                             }
                             DiagnosticLogger.record(
                                 "WebView",
-                                "$classification (${error?.errorCode ?: -1}) en ${request.url}: ${error?.description ?: \"desconocido\"}"
+                                "$classification (${error?.errorCode ?: -1}) en ${request.url}: ${error?.description ?: "desconocido"}"
                             )
                         }
                     }
