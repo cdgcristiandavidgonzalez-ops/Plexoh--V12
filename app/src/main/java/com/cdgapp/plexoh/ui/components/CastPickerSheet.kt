@@ -31,8 +31,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.Context
+import android.os.Bundle
 import android.view.ContextThemeWrapper
 import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.app.MediaRouteChooserDialog
+import androidx.mediarouter.app.MediaRouteChooserDialogFragment
+import androidx.mediarouter.app.MediaRouteControllerDialog
+import androidx.mediarouter.app.MediaRouteControllerDialogFragment
+import androidx.mediarouter.app.MediaRouteDialogFactory
 import com.cdgapp.plexoh.R
 import com.cdgapp.plexoh.domain.contracts.ScreencastProvider
 import com.cdgapp.plexoh.domain.model.ScreencastDevice
@@ -120,6 +127,7 @@ fun CastPickerSheet(
                         MediaRouteButton(themedContext).apply {
                             contentDescription = "Buscar Chromecast"
                             CastButtonFactory.setUpMediaRouteButton(themedContext, this)
+                            setDialogFactory(PlexohMediaRouteDialogFactory())
                             isEnabled = headers.isEmpty()
                         }
                     }
@@ -250,5 +258,33 @@ private fun DlnaDeviceButton(
         Icon(Icons.Rounded.Cast, contentDescription = null)
         Spacer(modifier = Modifier.size(8.dp))
         Text(device.name, modifier = Modifier.weight(1f))
+    }
+}
+
+class PlexohMediaRouteDialogFactory : MediaRouteDialogFactory() {
+    override fun onCreateChooserDialogFragment(): MediaRouteChooserDialogFragment =
+        PlexohMediaRouteChooserDialogFragment()
+
+    override fun onCreateControllerDialogFragment(): MediaRouteControllerDialogFragment =
+        PlexohMediaRouteControllerDialogFragment()
+}
+
+class PlexohMediaRouteChooserDialogFragment : MediaRouteChooserDialogFragment() {
+    override fun onCreateChooserDialog(
+        context: Context,
+        savedInstanceState: Bundle?
+    ): MediaRouteChooserDialog {
+        val opaqueContext = ContextThemeWrapper(context, R.style.Theme_Plexoh_MediaRouteOpaque)
+        return MediaRouteChooserDialog(opaqueContext)
+    }
+}
+
+class PlexohMediaRouteControllerDialogFragment : MediaRouteControllerDialogFragment() {
+    override fun onCreateControllerDialog(
+        context: Context,
+        savedInstanceState: Bundle?
+    ): MediaRouteControllerDialog {
+        val opaqueContext = ContextThemeWrapper(context, R.style.Theme_Plexoh_MediaRouteOpaque)
+        return MediaRouteControllerDialog(opaqueContext)
     }
 }
