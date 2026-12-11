@@ -76,14 +76,17 @@ que esos analisis esten limpios.
 Dependabot revisa semanalmente las dependencias Gradle y GitHub Actions y abre
 pull requests. El workflow de CI ejecuta pruebas y compila Debug en esos PRs.
 Los cambios Gradle de tipo patch/minor se integran automáticamente si CI pasa;
-los cambios mayores y de GitHub Actions quedan para revisión. Al integrar un
-cambio en `gradle/libs.versions.toml`, GitHub Actions compila las APK Release
-firmadas, incrementa la versión y las publica en GitHub Releases. La compilación
-ocurre en CI; no requiere compilar en el equipo de desarrollo.
+los cambios mayores y de GitHub Actions quedan para revisión. Cada push con
+cambios de codigo a `main` ejecuta el workflow de release: compila APK Release
+firmadas, incrementa la version y las publica en GitHub Releases. Los cambios
+solo de Markdown/documentacion no publican una Release. La compilacion ocurre
+en CI; no requiere compilar en el equipo de desarrollo.
 
-La primera publicación requiere ejecutar manualmente el workflow
-`Publish Android release`. Después, los cambios Gradle integrados generan
-nuevas releases automáticamente.
+El workflow `Android CI` conserva una APK Debug como artefacto de CI para
+pruebas; esa APK no se publica como actualizacion de la app. El actualizador de
+Plexoh consulta GitHub Releases y ofrece instalar la Release mas reciente; Android
+siempre pide confirmacion antes de instalar. `Publish Android release` tambien
+se puede ejecutar manualmente.
 
 Para publicar APK firmadas, configura los secretos `KEYSTORE_BASE64`,
 `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` en GitHub Actions. Deben

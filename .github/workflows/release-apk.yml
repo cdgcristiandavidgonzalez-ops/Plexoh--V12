@@ -3,8 +3,10 @@ name: Publish Android release
 on:
   push:
     branches: [ "main" ]
-    paths:
-      - "gradle/libs.versions.toml"
+    paths-ignore:
+      - "*.md"
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:

@@ -109,8 +109,8 @@ no hay un medio seleccionado.
 
 Los cambios funcionales descritos abajo estan en `HEAD` y en la rama remota
 `fix/sniffer-range-normalizer-callsite`, commit `191870c` (`correcciones recientes`).
-Al guardar esta guia, los unicos cambios pendientes en el worktree son esta
-documentacion y el enlace añadido en `README.md`.
+Los cambios para publicar una Release en cada push de codigo a `main`, junto con
+esta guia y su actualizacion en `README.md`, estan pendientes en el worktree.
 
 ### Navegador y descargas sociales
 
@@ -157,12 +157,32 @@ Archivos clave: `domain/contracts/ScreencastProvider.kt`,
 `ui/screens/shorts/ShortsScreen.kt`,
 `app/src/test/java/com/cdgapp/plexoh/data/playback/LocalStreamHeaderProxyTest.kt`.
 
+### Publicacion y actualizacion de la app
+
+- `Android CI` compila Debug y deja APK como artefacto para pruebas, pero esa APK
+  no es una actualizacion detectable por la app.
+- `Publish Android release` ahora esta configurado para ejecutarse en cada push
+  de codigo a `main` (ignora cambios solo de Markdown/docs), generar una version
+  creciente, firmar APK por ABI y publicarlas en GitHub Releases.
+- `GitHubAppUpdateManager` consulta la Release mas reciente y abre el instalador
+  Android; no instala APK silenciosamente. La firma de Release debe coincidir
+  con la instalada.
+
 ## Validacion y trabajo pendiente
 
 - `git diff --check` paso despues de los cambios.
 - No se compilo localmente ni se ejecutaron pruebas, de acuerdo con la
   instruccion de no compilar en el equipo. La prueba nueva del proxy esta escrita,
   pero aun no ejecutada.
+- El run `48851529354` de `Android CI` se lanzo manualmente sobre `main` en
+  `2c53a0c` y fallo porque `RealStreamSnifferEngine` llamaba a
+  `stripTransientRangeParams`, que no existe. La rama de trabajo ya reemplaza esa
+  llamada por `stripTrackingAndRangeParams`, definido en la misma clase
+  (`191870c`); el PR #4 sigue abierto y su ejecucion de CI fue cancelada, asi que
+  hace falta una nueva validacion despues de actualizar/integrar el PR.
+- La automatizacion de nuevas Releases solo comenzara cuando estos cambios de
+  workflow se integren en `main`; necesita los cuatro secretos de firma
+  `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD`.
 - La funcionalidad requiere validacion real en Chromecast y DLNA: archivo local,
   MP4 publico, HLS publico y stream con cabeceras; probar tambien una fuente
   YouTube con variante muxed y una sin variante muxed.
