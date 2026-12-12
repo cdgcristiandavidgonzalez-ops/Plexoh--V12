@@ -45,6 +45,12 @@ import com.cdgapp.plexoh.ui.state.LocalActivityCoordinator
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private enum class SnifferStreamSort {
+    RECENT,
+    SIZE,
+    RESOLUTION
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SnifferScreen(
@@ -85,9 +91,19 @@ fun SnifferScreen(
     }
     
     var showShortsOnly by remember { mutableStateOf(false) }
-    val visibleGroups = remember(groupedStreams, showShortsOnly) {
-        (if (showShortsOnly) groupedStreams.filter { it.isYouTubeShort } else groupedStreams)
+    var streamSort by remember { mutableStateOf(SnifferStreamSort.RECENT) }
+    val visibleGroups = remember(groupedStreams, showShortsOnly, streamSort) {
+        val groups = (if (showShortsOnly) groupedStreams.filter { it.isYouTubeShort } else groupedStreams)
             .distinctBy { it.id }
+        when (streamSort) {
+            SnifferStreamSort.RECENT -> groups.sortedByDescending { it.detectedAtMillis }
+            SnifferStreamSort.SIZE -> groups.sortedByDescending { group ->
+                group.variants.maxOfOrNull { it.estimatedBytes ?: 0L } ?: 0L
+            }
+            SnifferStreamSort.RESOLUTION -> groups.sortedByDescending { group ->
+                group.bestResolution.filter(Char::isDigit).toIntOrNull() ?: 0
+            }
+        }
     }
     val continuousPlaylist = remember(visibleGroups, continuousSnifferPlayback) {
         if (!continuousSnifferPlayback) {
@@ -270,6 +286,21 @@ fun SnifferScreen(
                     },
                     label = { Text("YouTube Shorts") }
                 )
+                SnifferStreamSort.entries.forEach { sort ->
+                    FilterChip(
+                        selected = streamSort == sort,
+                        onClick = { streamSort = sort },
+                        label = {
+                            Text(
+                                when (sort) {
+                                    SnifferStreamSort.RECENT -> "Recientes"
+                                    SnifferStreamSort.SIZE -> "Tamaño"
+                                    SnifferStreamSort.RESOLUTION -> "Resolución"
+                                }
+                            )
+                        }
+                    )
+                }
             }
 
             Row(
