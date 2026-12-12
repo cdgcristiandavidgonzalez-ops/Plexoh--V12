@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -72,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,8 +120,8 @@ fun BrowserScreen(
     val isSiteAllowlisted by viewModel.isCurrentSiteAllowlisted.collectAsStateWithLifecycle()
 
     val activeTab = uiState.activeTab
-    val webControllers = remember { mutableMapOf<String, PlexohWebViewController>() }
-    val webController = webControllers.getOrPut(activeTab.id) { PlexohWebViewController() }
+    val webController = viewModel.webViewController(activeTab.id)
+    var webFullscreen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -135,8 +138,8 @@ fun BrowserScreen(
         viewModel.consumeStatusMessage()
     }
 
-    BackHandler(enabled = webController.canGoBack) {
-        webController.goBack()
+    BackHandler(enabled = webFullscreen || webController.canGoBack) {
+        if (webFullscreen) webFullscreen = false else webController.goBack()
     }
 
     Scaffold(
@@ -150,7 +153,7 @@ fun BrowserScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            BrowserTopBar(
+            if (!webFullscreen) BrowserTopBar(
                 urlInput = uiState.urlInput,
                 hasActivePage = uiState.activeUrl.isNotBlank(),
                 isFavorite = isFavorite,
@@ -178,7 +181,39 @@ fun BrowserScreen(
                 onShieldPillClick = onOpenShieldSettings
             )
 
-            if (uiState.activeUrl.isNotBlank() && uiState.loadProgress in 1..99) {
+            if (!webFullscreen) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Bloquear precarga de videos",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PlexohColors.TextSecondary
+                        )
+                        Switch(
+                            checked = blockWebVideoPreload,
+                            onCheckedChange = viewModel::setBlockWebVideoPreload
+                        )
+                    }
+                    IconButton(onClick = { webFullscreen = true }) {
+                        Icon(Icons.Rounded.Fullscreen, "Pantalla completa web", tint = PlexohColors.ElectricCyan)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    IconButton(onClick = { webFullscreen = false }) {
+                        Icon(Icons.Rounded.FullscreenExit, "Salir de pantalla completa web", tint = PlexohColors.ElectricCyan)
+                    }
+                }
+            }
+
+            if (!webFullscreen && uiState.activeUrl.isNotBlank() && uiState.loadProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { uiState.loadProgress / 100f },
                     modifier = Modifier

@@ -89,6 +89,27 @@ fun SnifferScreen(
         (if (showShortsOnly) groupedStreams.filter { it.isYouTubeShort } else groupedStreams)
             .distinctBy { it.id }
     }
+    val continuousPlaylist = remember(visibleGroups, continuousSnifferPlayback) {
+        if (!continuousSnifferPlayback) {
+            emptyList()
+        } else {
+            visibleGroups.mapNotNull { group ->
+                val stream = group.variants.firstOrNull { !it.isAudioOnly && !it.isImage } ?: return@mapNotNull null
+                LibraryItem(
+                    id = stream.id,
+                    title = stream.title,
+                    category = MediaCategory.VIDEO,
+                    resolutionOrCodec = stream.resolutionHint ?: stream.protocol.displayBadge,
+                    sizeLabel = stream.protocol.displayBadge,
+                    sizeBytes = stream.estimatedBytes ?: 0L,
+                    filePath = stream.url,
+                    createdAtMillis = stream.detectedAtMillis,
+                    sourceUrl = stream.url,
+                    thumbnailPath = stream.thumbnailUrl
+                )
+            }
+        }
+    }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -364,6 +385,7 @@ fun SnifferScreen(
                 sourceUrl = preview.url,
                 thumbnailPath = preview.thumbnailUrl
             ),
+            playlist = continuousPlaylist,
             headers = preview.headers,
             allowExternalShare = false,
             onDismiss = viewModel::closePreview,

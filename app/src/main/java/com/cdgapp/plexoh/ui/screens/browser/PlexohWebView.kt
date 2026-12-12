@@ -311,17 +311,18 @@ fun PlexohWebView(
                     if (!bundle.isEmpty) {
                         onSaveState(bundle)
                     }
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                 } else {
                     wv.clearHistory()
                     wv.clearFormData()
                     wv.clearCache(false)
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("PlexohShieldBridge")
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.destroy()
+                    controller.webView = null
                 }
-                wv.stopLoading()
-                wv.removeJavascriptInterface("PlexohShieldBridge")
-                (wv.parent as? ViewGroup)?.removeView(wv)
             }
-            // Keep the WebView instance and page state alive while the user navigates other screens.
-            // The controller reattaches the same instance when this tab becomes visible again.
         }
     }
 
@@ -459,14 +460,41 @@ fun PlexohWebView(
                             view?.evaluateJavascript(
                                 """
                                 (function(){
-                                  document.querySelectorAll('video').forEach(function(v){
-                                    v.pause();
-                                    v.preload='none';
-                                    v.setAttribute('preload','none');
-                                  });
-                                  var style=document.createElement('style');
-                                  style.textContent='video{preload:none!important}';
-                                  document.head.appendChild(style);
+                                  if(window.__plexohNoVideoPreload)return;
+                                  window.__plexohNoVideoPreload=true;
+                                  window.__plexohUserGesture=false;
+                                  document.addEventListener('pointerdown',function(){
+                                    window.__plexohUserGesture=true;
+                                  },true);
+                                  var block=function(root){
+                                    if(root.matches&&root.matches('video')){
+                                      root.preload='none';
+                                      root.setAttribute('preload','none');
+                                      if(!window.__plexohUserGesture)root.pause();
+                                    }
+                                    if(root.querySelectorAll)root.querySelectorAll('video').forEach(function(v){
+                                      v.preload='none';
+                                      v.setAttribute('preload','none');
+                                      if(!window.__plexohUserGesture)v.pause();
+                                    });
+                                  };
+                                  block(document);
+                                  new MutationObserver(function(records){
+                                    records.forEach(function(record){
+                                      record.addedNodes.forEach(function(node){
+                                        if(node.nodeType===1)block(node);
+                                      });
+                                    });
+                                  }).observe(document.documentElement,{childList:true,subtree:true});
+                                  var originalPlay=HTMLMediaElement.prototype.play;
+                                  HTMLMediaElement.prototype.play=function(){
+                                    if(this instanceof HTMLVideoElement&&!window.__plexohUserGesture){
+                                      this.preload='none';
+                                      this.pause();
+                                      return Promise.reject(new DOMException('Playback requires user interaction','NotAllowedError'));
+                                    }
+                                    return originalPlay.apply(this,arguments);
+                                  };
                                 })();
                                 """.trimIndent(),
                                 null

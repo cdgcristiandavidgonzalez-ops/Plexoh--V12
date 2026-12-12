@@ -461,7 +461,11 @@ class MediaDownloadWorker @AssistedInject constructor(
                 }
             }
         )
-        .setProgress(100, progress.coerceIn(0, 100), preparing || isProcessing)
+        .setProgress(
+            if (preparing) 0 else 100,
+            if (preparing) 0 else progress.coerceIn(0, 100),
+            preparing || isProcessing
+        )
         .setOnlyAlertOnce(true)
         .setOngoing(true)
         .setAutoCancel(false)

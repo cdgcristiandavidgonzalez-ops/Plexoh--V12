@@ -56,9 +56,11 @@ internal class DlnaTransportController(private val context: Context) {
               <s:Body><u:$action xmlns:u="$serviceType">$arguments</u:$action></s:Body>
             </s:Envelope>
         """.trimIndent()
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
         val connection = device.controlUrl.openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
+            connection.useCaches = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 8_000
             connection.readTimeout = 12_000
@@ -68,8 +70,8 @@ internal class DlnaTransportController(private val context: Context) {
             connection.setRequestProperty("Connection", "close")
             connection.setRequestProperty("Accept-Encoding", "identity")
             connection.setRequestProperty("User-Agent", "Plexoh-DLNA/1.0")
-            System.setProperty("http.keepAlive", "false")
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.setFixedLengthStreamingMode(bodyBytes.size)
+            connection.outputStream.use { it.write(bodyBytes) }
             val status = connection.responseCode
             if (status !in 200..299) {
                 val details = connection.errorStream?.bufferedReader()?.use {

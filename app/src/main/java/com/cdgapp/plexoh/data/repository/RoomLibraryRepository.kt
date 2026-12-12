@@ -269,10 +269,34 @@ class RoomLibraryRepository @Inject constructor(
 
     override fun cancelDownload(downloadId: String) {
         repoScope.launch {
-            downloadDao.deleteById(downloadId)
+            val item = downloadDao.getById(downloadId)
             workManager.cancelAllWorkByTag("plexoh_dl_$downloadId")
             runCatching { YoutubeDL.getInstance().destroyProcessById(downloadId) }
+            cleanupPartialDownloadFiles(item)
+            downloadDao.deleteById(downloadId)
         }
+    }
+
+    private fun cleanupPartialDownloadFiles(item: DownloadItemEntity?) {
+        val downloadId = item?.id?.takeIf { it.isNotBlank() } ?: return
+        val shortId = downloadId.take(8)
+        val outputRoots = listOfNotNull(
+            item.outputDirectory?.takeIf { it.isNotBlank() }?.let(::File),
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            context.filesDir
+        ).distinctBy { it.absolutePath }
+        outputRoots.forEach { directory ->
+            directory.listFiles()
+                ?.filter { file ->
+                    val name = file.name.lowercase(Locale.US)
+                    (file.name.contains("[$shortId]") || file.name.contains(downloadId)) &&
+                        (name.endsWith(".part") || name.contains(".part-frag") || name.endsWith(".tmp"))
+                }
+                ?.forEach { file -> file.delete() }
+        }
+        context.cacheDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("turbo_temp_${downloadId}_") }
+            ?.forEach { it.deleteRecursively() }
     }
 
     override suspend fun deleteCompletedItems(itemIds: List<String>): Int = withContext(Dispatchers.IO) {
