@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibraryFilterTab(val label: String, val category: MediaCategory?) {
@@ -46,6 +47,7 @@ enum class LibraryFilterTab(val label: String, val category: MediaCategory?) {
     MUSIC("Música", MediaCategory.AUDIO),
     IMAGES("Imágenes", null),
     BATCHES("Lotes", MediaCategory.BATCH),
+    OTHER("Otros", MediaCategory.OTHER),
     WATCH_LATER("Ver Después", null)
 }
 
@@ -90,6 +92,9 @@ class LibraryViewModel @OptIn(UnstableApi::class) @Inject constructor(
     private val biometricAuthHelper: BiometricAuthHelper,
     private val musicPlaybackController: MusicPlaybackController
 ) : ViewModel() {
+
+    private val _selectedDownloadIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedDownloadIds: StateFlow<Set<String>> = _selectedDownloadIds.asStateFlow()
 
     val activeDownloads: StateFlow<List<DownloadProgress>> = libraryRepository.activeDownloads
     val completedItems: StateFlow<List<LibraryItem>> = libraryRepository.completedItems
@@ -300,6 +305,37 @@ class LibraryViewModel @OptIn(UnstableApi::class) @Inject constructor(
 
     fun cancelDownload(downloadId: String) {
         libraryRepository.cancelDownload(downloadId)
+    }
+
+    fun toggleDownloadSelection(downloadId: String) {
+        _selectedDownloadIds.update { current ->
+            if (downloadId in current) current - downloadId else current + downloadId
+        }
+    }
+
+    fun selectAllDownloads(downloadIds: Collection<String>) {
+        _selectedDownloadIds.update { current ->
+            if (downloadIds.isEmpty()) emptySet()
+            else if (current.containsAll(downloadIds)) emptySet()
+            else downloadIds.toSet()
+        }
+    }
+
+    fun clearDownloadSelection() {
+        _selectedDownloadIds.value = emptySet()
+    }
+
+    fun pauseSelectedDownloads(downloadIds: Collection<String>) {
+        downloadIds.forEach(::pauseDownload)
+    }
+
+    fun resumeSelectedDownloads(downloadIds: Collection<String>) {
+        downloadIds.forEach(::retryDownload)
+    }
+
+    fun cancelSelectedDownloads(downloadIds: Collection<String>) {
+        downloadIds.forEach(::cancelDownload)
+        clearDownloadSelection()
     }
 
     fun verifyStorage(pruneMissing: Boolean = false) {

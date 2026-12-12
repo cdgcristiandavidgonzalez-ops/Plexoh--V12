@@ -1059,6 +1059,7 @@ fun ShortsScreen(
             onDismiss = viewModel::toggleSettings,
             onSetInitialTab = viewModel::setInitialTab,
             onSetDefaultDownloadQuality = viewModel::setDefaultDownloadQuality,
+            onSetShowShareQualitySelector = viewModel::setShowShareQualitySelector,
             onSetShowCategoryChips = viewModel::setShowCategoryChips,
             onSetStartupCategory = { query -> viewModel.setStartupCategory(query) },
             onAddCustomSuggestion = viewModel::addCustomSuggestion,
@@ -1189,6 +1190,7 @@ private fun YouTubeHubSettingsSheet(
     onDismiss: () -> Unit,
     onSetInitialTab: (YouTubeHubTab) -> Unit,
     onSetDefaultDownloadQuality: (YouTubeHubQuality) -> Unit,
+    onSetShowShareQualitySelector: (Boolean) -> Unit,
     onSetShowCategoryChips: (Boolean) -> Unit,
     onSetStartupCategory: (String) -> Unit,
     onAddCustomSuggestion: (String) -> Unit,
@@ -1253,6 +1255,11 @@ private fun YouTubeHubSettingsSheet(
                 HubShareDownloadQualitySetting(
                     selected = uiState.hubSettings.downloadQuality,
                     onSelect = onSetDefaultDownloadQuality
+                )
+                HubSettingItem(
+                    "Mostrar selector de calidad al compartir",
+                    uiState.hubSettings.showShareQualitySelector,
+                    onSetShowShareQualitySelector
                 )
             }
 

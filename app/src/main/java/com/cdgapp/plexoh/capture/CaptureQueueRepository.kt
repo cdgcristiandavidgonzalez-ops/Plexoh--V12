@@ -274,7 +274,7 @@ class CaptureQueueRepository @Inject constructor(
                     return@launch
                 }
                 val runExtract: suspend () -> Result<MediaMetadata> = {
-                    withTimeoutOrNull(35_000L) {
+                    withTimeoutOrNull(60_000L) {
                         mediaExtractorEngine.extractMetadata(normalizedUrl)
                     } ?: Result.failure(IllegalStateException("Tiempo de espera agotado al analizar"))
                 }

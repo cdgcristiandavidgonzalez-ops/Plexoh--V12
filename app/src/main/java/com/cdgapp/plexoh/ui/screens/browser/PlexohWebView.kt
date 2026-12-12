@@ -220,6 +220,7 @@ fun PlexohWebView(
     streamSnifferEngine: StreamSnifferEngine,
     shieldConfig: ShieldConfig,
     userAgentMode: UserAgentMode,
+    blockVideoPreload: Boolean = false,
     isIncognito: Boolean = false,
     onUrlChanged: (String) -> Unit,
     onUserAgentChanged: (String) -> Unit = {},
@@ -233,6 +234,8 @@ fun PlexohWebView(
 ) {
     val latestConfig = remember { mutableStateOf(shieldConfig) }
     latestConfig.value = shieldConfig
+    val latestBlockVideoPreload = remember { mutableStateOf(blockVideoPreload) }
+    latestBlockVideoPreload.value = blockVideoPreload
 
     val pageState = remember { WebPageState() }
     val jsBridge = remember(
@@ -315,16 +318,19 @@ fun PlexohWebView(
                 }
                 wv.stopLoading()
                 wv.removeJavascriptInterface("PlexohShieldBridge")
-                wv.destroy()
+                (wv.parent as? ViewGroup)?.removeView(wv)
             }
-            controller.webView = null
+            // Keep the WebView instance and page state alive while the user navigates other screens.
+            // The controller reattaches the same instance when this tab becomes visible again.
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
+            val existingView = controller.webView
+            val webView = existingView ?: WebView(ctx)
+            webView.apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -374,12 +380,23 @@ fun PlexohWebView(
                     }
 
                     try {
+                        val normalizedMime = mimeType?.lowercase().orEmpty()
+                        val lowerName = fileName.lowercase()
+                        val downloadCategory = when {
+                            normalizedMime.startsWith("image/") ||
+                                lowerName.matches(Regex(""".+\.(jpg|jpeg|png|gif|webp|bmp|heic|heif)$""")) -> "Imágenes"
+                            normalizedMime.startsWith("audio/") ||
+                                lowerName.matches(Regex(""".+\.(mp3|m4a|aac|flac|wav|ogg|opus)$""")) -> "Música"
+                            normalizedMime.startsWith("video/") ||
+                                lowerName.matches(Regex(""".+\.(mp4|mkv|webm|mov|avi|m4v|3gp)$""")) -> "Plexoh"
+                            else -> "Otros"
+                        }
                         val request = DownloadManager.Request(downloadUri)
                             .setTitle(fileName)
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                             .setDestinationInExternalPublicDir(
                                 Environment.DIRECTORY_DOWNLOADS,
-                                "Plexoh/$fileName"
+                                "Plexoh/$downloadCategory/$fileName"
                             )
                         mimeType?.takeIf { it.isNotBlank() }?.let(request::setMimeType)
                         userAgent?.takeIf { it.isNotBlank() }?.let {
@@ -438,6 +455,23 @@ fun PlexohWebView(
                         }
                         controller.syncNavigationFlags()
                         view?.evaluateJavascript(buildAntiPopupScript(latestConfig.value), null)
+                        if (latestBlockVideoPreload.value) {
+                            view?.evaluateJavascript(
+                                """
+                                (function(){
+                                  document.querySelectorAll('video').forEach(function(v){
+                                    v.pause();
+                                    v.preload='none';
+                                    v.setAttribute('preload','none');
+                                  });
+                                  var style=document.createElement('style');
+                                  style.textContent='video{preload:none!important}';
+                                  document.head.appendChild(style);
+                                })();
+                                """.trimIndent(),
+                                null
+                            )
+                        }
                         view?.evaluateJavascript(buildSpaObserverScript(), null)
                         view?.evaluateJavascript(buildSocialPostObserverScript(), null)
                         view?.evaluateJavascript(buildPassiveMediaObserverScript(), null)

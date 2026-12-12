@@ -54,6 +54,7 @@ fun SnifferScreen(
 ) {
     val groupedStreams by viewModel.groupedStreams.collectAsStateWithLifecycle()
     val filterConfig by viewModel.filterConfig.collectAsStateWithLifecycle()
+    val continuousSnifferPlayback by viewModel.continuousSnifferPlayback.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val playlistNames by viewModel.playlistNames.collectAsStateWithLifecycle()
 
@@ -247,6 +248,23 @@ fun SnifferScreen(
                         viewModel.setMediaTypeFilter(SnifferMediaTypeFilter.ALL)
                     },
                     label = { Text("YouTube Shorts") }
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Reproducción continua en Sniffer",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Switch(
+                    checked = continuousSnifferPlayback,
+                    onCheckedChange = viewModel::setContinuousSnifferPlayback
                 )
             }
 

@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
@@ -109,6 +111,7 @@ fun LibraryScreen(
     val isRegeneratingThumbnails by viewModel.isRegeneratingThumbnails.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
     val isSelectionMode by viewModel.isSelectionMode.collectAsStateWithLifecycle()
+    val selectedDownloadIds by viewModel.selectedDownloadIds.collectAsStateWithLifecycle()
     val libraryFeedback by viewModel.libraryFeedback.collectAsStateWithLifecycle()
 
     var playingItem by remember { mutableStateOf<LibraryItem?>(null) }
@@ -119,6 +122,7 @@ fun LibraryScreen(
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showCancelDownloadsConfirmation by remember { mutableStateOf(false) }
     var playlistNameInput by remember { mutableStateOf("") }
     var exportName by remember { mutableStateOf("Plexoh") }
     var exportAsM3u8 by remember { mutableStateOf(true) }
@@ -210,6 +214,7 @@ fun LibraryScreen(
                 LibraryFilterTab.MUSIC -> LibraryFilterHelpers.isAudioItem(item)
                 LibraryFilterTab.IMAGES -> LibraryFilterHelpers.isImageItem(item)
                 LibraryFilterTab.BATCHES -> item.isBatchItem || item.category == MediaCategory.BATCH
+                LibraryFilterTab.OTHER -> item.category == MediaCategory.OTHER
                 LibraryFilterTab.WATCH_LATER -> false
             }
             val matchesPlatform = selectedPlatform.key == null ||
@@ -580,6 +585,68 @@ fun LibraryScreen(
                                 color = PlexohColors.ElectricCyan
                             )
                         }
+                        item(key = "downloading_actions") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.selectAllDownloads(filteredActiveDownloads.map { it.downloadId })
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.SelectAll, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (selectedDownloadIds.size == filteredActiveDownloads.size &&
+                                            filteredActiveDownloads.isNotEmpty()
+                                        ) "Deseleccionar" else "Seleccionar todo"
+                                    )
+                                }
+                                val targetIds = if (selectedDownloadIds.isNotEmpty()) {
+                                    selectedDownloadIds
+                                } else {
+                                    filteredActiveDownloads.map { it.downloadId }.toSet()
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val hasActive = filteredActiveDownloads.any {
+                                            it.downloadId in targetIds &&
+                                                it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                        }
+                                        if (hasActive) viewModel.pauseSelectedDownloads(targetIds)
+                                        else viewModel.resumeSelectedDownloads(targetIds)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        if (filteredActiveDownloads.any {
+                                                it.downloadId in targetIds &&
+                                                    it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                            }) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (filteredActiveDownloads.any {
+                                                it.downloadId in targetIds &&
+                                                    it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                            }) "Pausar" else "Reanudar"
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { showCancelDownloadsConfirmation = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cancelar")
+                                }
+                            }
+                        }
                         if (filteredActiveDownloads.isEmpty()) {
                             item(key = "empty_downloading") {
                                 EmptyLibraryCard("No hay archivos en cola ni descargándose actualmente.")
@@ -898,6 +965,34 @@ fun LibraryScreen(
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmation = false }) {
                     Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showCancelDownloadsConfirmation) {
+        val targetIds = if (selectedDownloadIds.isNotEmpty()) {
+            selectedDownloadIds
+        } else {
+            filteredActiveDownloads.map { it.downloadId }.toSet()
+        }
+        AlertDialog(
+            onDismissRequest = { showCancelDownloadsConfirmation = false },
+            title = { Text("Cancelar descargas") },
+            text = { Text("Se cancelarán ${targetIds.size} descarga(s) seleccionada(s) y se limpiarán sus archivos temporales.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelDownloadsConfirmation = false
+                        viewModel.cancelSelectedDownloads(targetIds)
+                    }
+                ) {
+                    Text("Cancelar descargas", color = PlexohColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDownloadsConfirmation = false }) {
+                    Text("No cancelar")
                 }
             }
         )

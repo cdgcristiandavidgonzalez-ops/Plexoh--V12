@@ -3,7 +3,8 @@ package com.cdgapp.plexoh.domain.model
 enum class MediaCategory {
     VIDEO,
     AUDIO,
-    BATCH
+    BATCH,
+    OTHER
 }
 
 data class SponsorSegment(

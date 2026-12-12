@@ -478,6 +478,7 @@ internal fun LibraryItemCard(
         LibraryFilterHelpers.isImageItem(item) -> Icons.Rounded.Image
         LibraryFilterHelpers.isAudioItem(item) -> Icons.Rounded.AudioFile
         item.category == MediaCategory.BATCH -> Icons.Rounded.FolderZip
+        item.category == MediaCategory.OTHER -> Icons.Rounded.Folder
         else -> Icons.Rounded.VideoFile
     }
 

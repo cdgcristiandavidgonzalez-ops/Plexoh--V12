@@ -1308,6 +1308,7 @@ private fun mimeTypeFor(item: LibraryItem): String {
         MediaCategory.AUDIO -> "audio/*"
         MediaCategory.VIDEO -> "video/*"
         MediaCategory.BATCH -> "*/*"
+        MediaCategory.OTHER -> "*/*"
     }
 }
 

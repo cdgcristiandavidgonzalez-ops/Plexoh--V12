@@ -539,6 +539,9 @@ class RoomLibraryRepository @Inject constructor(
             rawCat == "MUSIC" || rawCat == "AUDIO" ||
                 ext in AUDIO_EXTENSIONS || fileExt in AUDIO_EXTENSIONS -> MediaCategory.AUDIO
             rawCat == "BATCH" -> MediaCategory.BATCH
+            rawCat == "OTHER" || rawCat == "OTHERS" ||
+                ext in setOf("zip", "rar", "7z", "apk", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt") ||
+                fileExt in setOf("zip", "rar", "7z", "apk", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt") -> MediaCategory.OTHER
             else -> MediaCategory.VIDEO
         }
     }

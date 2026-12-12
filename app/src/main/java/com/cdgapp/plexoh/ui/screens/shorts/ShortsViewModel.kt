@@ -556,6 +556,12 @@ class ShortsViewModel @Inject constructor(
         }
     }
 
+    fun setShowShareQualitySelector(enabled: Boolean) {
+        persistSetting("No se pudo guardar el selector de calidad") {
+            hubSettingsStore.setShowShareQualitySelector(enabled)
+        }
+    }
+
     fun setStartupCategory(categoryQuery: String, loadNow: Boolean = true) {
         val clean = categoryQuery.trim().ifBlank { "#trending" }
         persistSetting("No se pudo guardar la categoría de inicio") {

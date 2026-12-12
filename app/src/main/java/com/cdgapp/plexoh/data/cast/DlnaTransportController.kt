@@ -60,11 +60,15 @@ internal class DlnaTransportController(private val context: Context) {
         try {
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 5_000
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 12_000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
             connection.setRequestProperty("SOAPAction", "\"$serviceType#$action\"")
+            connection.setRequestProperty("Connection", "close")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.setRequestProperty("User-Agent", "Plexoh-DLNA/1.0")
+            System.setProperty("http.keepAlive", "false")
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             if (status !in 200..299) {
@@ -74,7 +78,18 @@ internal class DlnaTransportController(private val context: Context) {
                         if (read > 0) String(buffer, 0, read) else ""
                     }
                 }.orEmpty()
-                error("La TV rechazó la acción DLNA $action ($status): ${details.take(300)}")
+                val readableDetails = details
+                    .replace(Regex("<[^>]*>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .take(180)
+                val reason = when (status) {
+                    500 -> "La TV rechazó la reproducción. Comprueba el formato o el enlace local."
+                    404 -> "El servicio DLNA no fue encontrado en la TV."
+                    401, 403 -> "La TV rechazó la autorización de reproducción."
+                    else -> "La TV devolvió un error DLNA."
+                }
+                error("$reason ($status${if (readableDetails.isBlank()) "" else ": $readableDetails"})")
             }
         } finally {
             connection.disconnect()

@@ -111,12 +111,14 @@ fun BrowserScreen(
     val shieldConfig by viewModel.shieldConfig.collectAsStateWithLifecycle()
     val searchEngine by viewModel.searchEngine.collectAsStateWithLifecycle()
     val userAgentMode by viewModel.userAgentMode.collectAsStateWithLifecycle()
+    val blockWebVideoPreload by viewModel.blockWebVideoPreload.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isCurrentUrlFavorite.collectAsStateWithLifecycle()
     val isSiteAllowlisted by viewModel.isCurrentSiteAllowlisted.collectAsStateWithLifecycle()
 
     val activeTab = uiState.activeTab
-    val webController = remember(activeTab.id) { PlexohWebViewController() }
+    val webControllers = remember { mutableMapOf<String, PlexohWebViewController>() }
+    val webController = webControllers.getOrPut(activeTab.id) { PlexohWebViewController() }
     val snackbarHostState = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -293,6 +295,7 @@ fun BrowserScreen(
                             streamSnifferEngine = viewModel.streamSnifferEngine,
                             shieldConfig = shieldConfig,
                             userAgentMode = userAgentMode,
+                            blockVideoPreload = blockWebVideoPreload,
                             isIncognito = activeTab.isIncognito,
                             onUrlChanged = viewModel::onWebViewUrlChanged,
                             onUserAgentChanged = viewModel::onWebViewUserAgentChanged,

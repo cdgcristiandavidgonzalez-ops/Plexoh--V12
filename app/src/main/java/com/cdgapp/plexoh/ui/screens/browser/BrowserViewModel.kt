@@ -112,6 +112,13 @@ class BrowserViewModel @Inject constructor(
     val searchEngine: StateFlow<DefaultSearchEngine> = preferences.state
         .map { it.searchEngine }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DefaultSearchEngine.DUCKDUCKGO)
+    val blockWebVideoPreload: StateFlow<Boolean> = preferences.state
+        .map { it.blockWebVideoPreload }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setBlockWebVideoPreload(enabled: Boolean) {
+        preferences.setBlockWebVideoPreload(enabled)
+    }
 
     val userAgentMode: StateFlow<UserAgentMode> = preferences.state
         .map { it.userAgentMode }
