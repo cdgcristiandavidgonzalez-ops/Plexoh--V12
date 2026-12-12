@@ -280,9 +280,9 @@ fun PlexohVideoPlayerOverlay(
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
                 activity.requestedOrientation = if (forceLandscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 } else {
-                    originalOrientation
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
@@ -330,14 +330,7 @@ fun PlexohVideoPlayerOverlay(
     }
 
     fun toggleFullscreen() {
-        val next = !isFullscreen
-        isFullscreen = next
-        if (next) {
-            val isLandscapeVideo = liveMetrics.width > liveMetrics.height && liveMetrics.width > 0
-            forceLandscape = isLandscapeVideo
-        } else {
-            forceLandscape = false
-        }
+        isFullscreen = !isFullscreen
     }
 
     if (isInPipMode && !isAudioOnly && !isImageOnly) {
