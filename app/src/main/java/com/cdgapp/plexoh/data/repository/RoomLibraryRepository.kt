@@ -123,9 +123,8 @@ class RoomLibraryRepository @Inject constructor(
             }
             val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
                 ?: error("No se pudo abrir el archivo final para añadirlo a la Biblioteca.")
-            descriptor.use { afd ->
-                afd.length().takeIf { it >= 0L } ?: 0L
-            }
+            descriptor.close()
+            0L
         } else {
             0L
         }
@@ -141,7 +140,7 @@ class RoomLibraryRepository @Inject constructor(
         val actualSizeBytes = sizeBytes?.takeIf { it > 0L } ?: file?.length() ?: contentSizeBytes
         val fileName = file?.name ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
         val resolvedTitle = title.ifBlank { fileName.substringBeforeLast('.', fileName) }
-        val format = file?.extension?.ifBlank { null }
+        val format = file?.extension?.takeIf { it.isNotBlank() }
             ?: resolvedTitle.substringAfterLast('.', "").ifBlank { "bin" }
         downloadDao.upsert(
             DownloadItemEntity(
@@ -385,7 +384,8 @@ class RoomLibraryRepository @Inject constructor(
             if (browserDownloadManagerId != null) {
                 val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
                     ?: error("No está disponible el servicio de descargas de Android.")
-                check(manager.remove(browserDownloadManagerId) > 0) {
+                val removed = manager.remove(browserDownloadManagerId) > 0
+                check(removed || !checkLocalFileExists(entity.localFilePath)) {
                     "Android no pudo eliminar la descarga seleccionada."
                 }
             } else {
