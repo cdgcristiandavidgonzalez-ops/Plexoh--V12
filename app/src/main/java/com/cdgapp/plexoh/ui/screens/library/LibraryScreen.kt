@@ -318,6 +318,7 @@ fun LibraryScreen(
             val audioIdx = audioQueue.indexOfFirst { it.id == clickedItem.id }.coerceAtLeast(0)
             viewModel.playLocalAudioItems(audioQueue, audioIdx)
         } else {
+            playingStartPositionMs = 0L
             playingPlaylist = filteredCompleted
             playingHeaders = emptyMap()
             playingIsRemoteStream = false
@@ -334,7 +335,9 @@ fun LibraryScreen(
                     viewModel.playLocalAudioItems(audioQueue, 0)
                 }
             } else {
+                playingStartPositionMs = 0L
                 playingPlaylist = filteredCompleted
+                playingStartPositionMs = 0L
                 playingHeaders = emptyMap()
                 playingIsRemoteStream = false
                 playingItem = firstItem
@@ -710,6 +713,7 @@ fun LibraryScreen(
                                             }
                                             else -> {
                                                 val asPlaylist = filteredWatchLater.map(::watchLaterToLibraryItem)
+                                                playingStartPositionMs = 0L
                                                 playingPlaylist = asPlaylist
                                                 playingHeaders = firstItem.headers
                                                 playingIsRemoteStream = true
@@ -756,6 +760,7 @@ fun LibraryScreen(
                                                         headers = wlItem.headers
                                                     )
                                                 } else {
+                                                    playingStartPositionMs = 0L
                                                     playingPlaylist = emptyList()
                                                     playingHeaders = wlItem.headers
                                                     playingIsRemoteStream = true
@@ -1082,73 +1087,6 @@ fun LibraryScreen(
                             label = { Text(".txt") }
                         )
                     }
-
-                    val trimItem = trimTarget
-                    if (trimItem != null) {
-                        val durationSeconds = trimItem.durationSeconds.toFloat()
-                        AlertDialog(
-                            onDismissRequest = { trimTarget = null },
-                            title = { Text("Recortar video") },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (durationSeconds < 2f) {
-                                        Text("No hay duración suficiente para recortar este video.")
-                                    } else {
-                                        Text("Inicio: ${formatTrimTime(trimStartSeconds)}")
-                                        Slider(
-                                            value = trimStartSeconds,
-                                            onValueChange = { trimStartSeconds = it.coerceAtMost(trimEndSeconds - 1f) },
-                                            valueRange = 0f..(durationSeconds - 1f)
-                                        )
-                                        Text("Fin: ${formatTrimTime(trimEndSeconds)}")
-                                        Slider(
-                                            value = trimEndSeconds,
-                                            onValueChange = { trimEndSeconds = it.coerceAtLeast(trimStartSeconds + 1f) },
-                                            valueRange = (trimStartSeconds + 1f)..durationSeconds
-                                        )
-                                        Text("El original se conserva. Para evitar recodificar, el inicio puede ajustarse al fotograma clave anterior.")
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                Row {
-                                    TextButton(
-                                        enabled = durationSeconds >= 2f,
-                                        onClick = {
-                                            playingStartPositionMs = (trimStartSeconds * 1_000).toLong()
-                                            playingItem = trimItem
-                                        }
-                                    ) {
-                                        Text("Vista previa")
-                                    }
-                                    TextButton(
-                                        enabled = durationSeconds >= 2f && trimEndSeconds > trimStartSeconds,
-                                        onClick = {
-                                            viewModel.trimVideo(
-                                                context = context,
-                                                item = trimItem,
-                                                startTimeMs = (trimStartSeconds * 1_000).toLong(),
-                                                endTimeMs = (trimEndSeconds * 1_000).toLong()
-                                            )
-                                            trimTarget = null
-                                        }
-                                    ) {
-                                        Text("Guardar recorte")
-                                    }
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { trimTarget = null }) {
-                                    Text("Cancelar")
-                                }
-                            }
-                        )
-                    }
-                }
-
-                private fun formatTrimTime(seconds: Float): String {
-                    val total = seconds.toInt().coerceAtLeast(0)
-                    return "%02d:%02d".format(total / 60, total % 60)
                 }
             },
             confirmButton = {
@@ -1174,6 +1112,76 @@ fun LibraryScreen(
             }
         )
     }
+
+    val trimItem = trimTarget
+    if (trimItem != null) {
+        val durationSeconds = trimItem.durationSeconds.toFloat()
+        AlertDialog(
+            onDismissRequest = { trimTarget = null },
+            title = { Text("Recortar video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (durationSeconds < 2f) {
+                        Text("No hay duración suficiente para recortar este video.")
+                    } else {
+                        Text("Inicio: ${formatTrimTime(trimStartSeconds)}")
+                        Slider(
+                            value = trimStartSeconds,
+                            onValueChange = { trimStartSeconds = it.coerceAtMost(trimEndSeconds - 1f) },
+                            valueRange = 0f..(durationSeconds - 1f)
+                        )
+                        Text("Fin: ${formatTrimTime(trimEndSeconds)}")
+                        Slider(
+                            value = trimEndSeconds,
+                            onValueChange = { trimEndSeconds = it.coerceAtLeast(trimStartSeconds + 1f) },
+                            valueRange = (trimStartSeconds + 1f)..durationSeconds
+                        )
+                        Text("El original se conserva. Para evitar recodificar, el inicio puede ajustarse al fotograma clave anterior.")
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(
+                        enabled = durationSeconds >= 2f,
+                        onClick = {
+                            playingStartPositionMs = (trimStartSeconds * 1_000).toLong()
+                            playingPlaylist = emptyList()
+                            playingHeaders = emptyMap()
+                            playingIsRemoteStream = false
+                            playingItem = trimItem
+                        }
+                    ) {
+                        Text("Vista previa")
+                    }
+                    TextButton(
+                        enabled = durationSeconds >= 2f && trimEndSeconds > trimStartSeconds,
+                        onClick = {
+                            viewModel.trimVideo(
+                                context = context,
+                                item = trimItem,
+                                startTimeMs = (trimStartSeconds * 1_000).toLong(),
+                                endTimeMs = (trimEndSeconds * 1_000).toLong()
+                            )
+                            trimTarget = null
+                        }
+                    ) {
+                        Text("Guardar recorte")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trimTarget = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+private fun formatTrimTime(seconds: Float): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    return "%02d:%02d".format(total / 60, total % 60)
 }
 
 @Composable

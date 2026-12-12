@@ -1,6 +1,7 @@
 package com.cdgapp.plexoh.data.playback
 
 import android.content.Context
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -73,7 +74,7 @@ object VideoTrimProcessor {
                 }.getOrDefault(DEFAULT_BUFFER_SIZE)
             } ?: DEFAULT_BUFFER_SIZE
             val buffer = ByteBuffer.allocateDirect(maxInputSize.coerceIn(DEFAULT_BUFFER_SIZE, MAX_BUFFER_SIZE))
-            val bufferInfo = MediaMuxer.BufferInfo()
+            val bufferInfo = MediaCodec.BufferInfo()
             var wroteSample = false
             var wroteVideoSample = false
 
