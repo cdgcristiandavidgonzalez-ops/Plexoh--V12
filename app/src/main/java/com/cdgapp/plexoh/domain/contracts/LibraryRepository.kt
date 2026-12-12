@@ -37,7 +37,12 @@ interface LibraryRepository {
         filePath: String,
         sourceUrl: String,
         category: MediaCategory,
-        durationSeconds: Long = 0L
+        durationSeconds: Long = 0L,
+        sizeBytes: Long? = null,
+        resolution: String? = null,
+        platform: String = "LOCAL",
+        downloadManagerId: Long? = null,
+        thumbnailPath: String? = null
     )
 
     suspend fun enqueueBulkBatch(

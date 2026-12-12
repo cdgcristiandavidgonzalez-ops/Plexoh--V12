@@ -1,6 +1,7 @@
 package com.cdgapp.plexoh.data.repository
 
 import android.content.Context
+import android.app.DownloadManager
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
@@ -107,20 +108,55 @@ class RoomLibraryRepository @Inject constructor(
         filePath: String,
         sourceUrl: String,
         category: MediaCategory,
-        durationSeconds: Long
+        durationSeconds: Long,
+        sizeBytes: Long?,
+        resolution: String?,
+        platform: String,
+        downloadManagerId: Long?,
+        thumbnailPath: String?
     ) = withContext(Dispatchers.IO) {
-        val file = File(filePath).canonicalFile
-        require(file.isFile) { "El archivo final no existe y no se puede añadir a la Biblioteca." }
-        val format = file.extension.ifBlank { "bin" }
+        val uri = Uri.parse(filePath)
+        val contentUri = uri.scheme.equals("content", ignoreCase = true)
+        val contentSizeBytes = if (contentUri) {
+            require(downloadManagerId != null || uri.authority == MediaStore.AUTHORITY) {
+                "Solo se aceptan URI de contenido de MediaStore o descargas de Android."
+            }
+            val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
+                ?: error("No se pudo abrir el archivo final para añadirlo a la Biblioteca.")
+            descriptor.use { afd ->
+                afd.length().takeIf { it >= 0L } ?: 0L
+            }
+        } else {
+            0L
+        }
+        val file = if (contentUri) {
+            null
+        } else {
+            val path = if (uri.scheme.equals("file", ignoreCase = true)) uri.path.orEmpty() else filePath
+            File(path).canonicalFile.also {
+                require(it.isFile) { "El archivo final no existe y no se puede añadir a la Biblioteca." }
+            }
+        }
+        val storedFilePath = if (contentUri) uri.toString() else requireNotNull(file).absolutePath
+        val actualSizeBytes = sizeBytes?.takeIf { it > 0L } ?: file?.length() ?: contentSizeBytes
+        val fileName = file?.name ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
+        val resolvedTitle = title.ifBlank { fileName.substringBeforeLast('.', fileName) }
+        val format = file?.extension?.ifBlank { null }
+            ?: resolvedTitle.substringAfterLast('.', "").ifBlank { "bin" }
         downloadDao.upsert(
             DownloadItemEntity(
-                id = UUID.randomUUID().toString(),
-                sourceUrl = SocialUrlNormalizer.normalize(sourceUrl).ifBlank { file.toURI().toString() },
-                title = title.ifBlank { file.nameWithoutExtension },
-                localFilePath = file.absolutePath,
+                id = downloadManagerId?.let { "$BROWSER_DOWNLOAD_ID_PREFIX$it" }
+                    ?: UUID.randomUUID().toString(),
+                sourceUrl = SocialUrlNormalizer.normalize(sourceUrl).ifBlank { storedFilePath },
+                title = resolvedTitle,
+                localFilePath = storedFilePath,
                 format = format,
-                resolution = if (category == MediaCategory.VIDEO) "Local" else format.uppercase(Locale.US),
-                sizeBytes = file.length(),
+                resolution = resolution ?: if (category == MediaCategory.VIDEO) {
+                    "Local"
+                } else {
+                    format.uppercase(Locale.US)
+                },
+                sizeBytes = actualSizeBytes,
                 category = when (category) {
                     MediaCategory.AUDIO -> "MUSIC"
                     MediaCategory.OTHER -> "OTHER"
@@ -128,9 +164,12 @@ class RoomLibraryRepository @Inject constructor(
                 },
                 status = MediaDownloadWorker.STATUS_COMPLETED,
                 progress = 100,
-                outputDirectory = file.parent,
-                platform = "LOCAL",
-                durationSeconds = durationSeconds.coerceAtLeast(0L)
+                outputDirectory = file?.parent,
+                platform = platform,
+                durationSeconds = durationSeconds.coerceAtLeast(0L),
+                downloadedBytes = actualSizeBytes,
+                enginePreference = downloadManagerId?.let { "$BROWSER_DOWNLOAD_ENGINE_PREFIX$it" },
+                thumbnailPath = thumbnailPath
             )
         )
     }
@@ -339,8 +378,20 @@ class RoomLibraryRepository @Inject constructor(
             .filter { it.status == MediaDownloadWorker.STATUS_COMPLETED }
         var deletedCount = 0
         for (entity in completed) {
-            val path = entity.localFilePath?.trim().orEmpty()
-            if (path.isNotBlank()) deleteOwnedLibraryFile(path)
+            val browserDownloadManagerId = entity.enginePreference
+                ?.takeIf { it.startsWith(BROWSER_DOWNLOAD_ENGINE_PREFIX) }
+                ?.removePrefix(BROWSER_DOWNLOAD_ENGINE_PREFIX)
+                ?.toLongOrNull()
+            if (browserDownloadManagerId != null) {
+                val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                    ?: error("No está disponible el servicio de descargas de Android.")
+                check(manager.remove(browserDownloadManagerId) > 0) {
+                    "Android no pudo eliminar la descarga seleccionada."
+                }
+            } else {
+                val path = entity.localFilePath?.trim().orEmpty()
+                if (path.isNotBlank()) deleteOwnedLibraryFile(path)
+            }
             downloadDao.deleteById(entity.id)
             deletedCount++
         }
@@ -604,6 +655,8 @@ class RoomLibraryRepository @Inject constructor(
     }
 
     private companion object {
+        const val BROWSER_DOWNLOAD_ENGINE_PREFIX = "BROWSER_DOWNLOAD_MANAGER:"
+        const val BROWSER_DOWNLOAD_ID_PREFIX = "browser-download-manager-"
         val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "weba")
     }
 

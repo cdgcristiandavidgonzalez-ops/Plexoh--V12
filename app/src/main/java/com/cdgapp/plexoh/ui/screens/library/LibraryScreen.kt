@@ -219,7 +219,9 @@ fun LibraryScreen(
                 LibraryFilterTab.MUSIC -> LibraryFilterHelpers.isAudioItem(item)
                 LibraryFilterTab.IMAGES -> LibraryFilterHelpers.isImageItem(item)
                 LibraryFilterTab.BATCHES -> item.isBatchItem || item.category == MediaCategory.BATCH
-                LibraryFilterTab.OTHER -> item.category == MediaCategory.OTHER
+                LibraryFilterTab.OTHER -> item.category == MediaCategory.OTHER &&
+                    !LibraryFilterHelpers.isImageItem(item) &&
+                    !LibraryFilterHelpers.isAudioItem(item)
                 LibraryFilterTab.WATCH_LATER -> false
             }
             val matchesPlatform = selectedPlatform.key == null ||
@@ -237,8 +239,11 @@ fun LibraryScreen(
         }
     }
 
-    val selectableVideoIds = remember(filteredCompleted) {
-        filteredCompleted.filter(LibraryFilterHelpers::isVideoItem).map { it.id }
+    val selectableLibraryItemIds = remember(filteredCompleted) { filteredCompleted.map { it.id } }
+    val selectedVideoItems = remember(filteredCompleted, selectedItemIds) {
+        filteredCompleted.filter {
+            it.id in selectedItemIds && LibraryFilterHelpers.isVideoItem(it)
+        }
     }
 
     fun requestCast(item: LibraryItem) {
@@ -376,6 +381,7 @@ fun LibraryScreen(
                             playlistNameInput = "Ver Después"
                             showAddToPlaylistDialog = true
                         },
+                        enabled = selectedVideoItems.isNotEmpty(),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.PlaylistAdd, null, modifier = Modifier.size(16.dp))
@@ -384,6 +390,7 @@ fun LibraryScreen(
                     }
                     OutlinedButton(
                         onClick = { showExportDialog = true },
+                        enabled = selectedVideoItems.isNotEmpty(),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Exportar")
@@ -418,7 +425,7 @@ fun LibraryScreen(
                     ) {
                         if (selectedTab != LibraryFilterTab.WATCH_LATER &&
                             selectedTab != LibraryFilterTab.DOWNLOADING &&
-                            selectableVideoIds.isNotEmpty()
+                            selectableLibraryItemIds.isNotEmpty()
                         ) {
                             OutlinedButton(
                                 onClick = { viewModel.setSelectionMode(!isSelectionMode) },
@@ -429,7 +436,7 @@ fun LibraryScreen(
                             }
                             if (isSelectionMode) {
                                 OutlinedButton(
-                                    onClick = { viewModel.toggleSelectAll(selectableVideoIds) },
+                                    onClick = { viewModel.toggleSelectAll(selectableLibraryItemIds) },
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
@@ -833,24 +840,20 @@ fun LibraryScreen(
                                     LibraryItemCard(
                                         item = item,
                                         onClick = {
-                                            if (isSelectionMode && LibraryFilterHelpers.isVideoItem(item)) {
+                                            if (isSelectionMode) {
                                                 viewModel.toggleItemSelection(item.id)
                                             } else {
                                                 launchCompletedPlayback(item)
                                             }
                                         },
-                                        onLongClick = {
-                                            if (LibraryFilterHelpers.isVideoItem(item)) {
-                                                viewModel.toggleItemSelection(item.id)
-                                            }
-                                        },
+                                        onLongClick = { viewModel.toggleItemSelection(item.id) },
                                         onCast = { requestCast(item) },
                                         onTrim = {
                                             trimTarget = item
                                             trimStartSeconds = 0f
                                             trimEndSeconds = item.durationSeconds.toFloat()
                                         },
-                                        selectionMode = isSelectionMode && LibraryFilterHelpers.isVideoItem(item),
+                                        selectionMode = isSelectionMode,
                                         selected = item.id in selectedItemIds
                                     )
                                 }
@@ -925,24 +928,20 @@ fun LibraryScreen(
                                 LibraryItemCard(
                                     item = item,
                                     onClick = {
-                                        if (isSelectionMode && LibraryFilterHelpers.isVideoItem(item)) {
+                                        if (isSelectionMode) {
                                             viewModel.toggleItemSelection(item.id)
                                         } else {
                                             launchCompletedPlayback(item)
                                         }
                                     },
-                                    onLongClick = {
-                                        if (LibraryFilterHelpers.isVideoItem(item)) {
-                                            viewModel.toggleItemSelection(item.id)
-                                        }
-                                    },
+                                    onLongClick = { viewModel.toggleItemSelection(item.id) },
                                     onCast = { requestCast(item) },
                                     onTrim = {
                                         trimTarget = item
                                         trimStartSeconds = 0f
                                         trimEndSeconds = item.durationSeconds.toFloat()
                                     },
-                                    selectionMode = isSelectionMode && LibraryFilterHelpers.isVideoItem(item),
+                                    selectionMode = isSelectionMode,
                                     selected = item.id in selectedItemIds
                                 )
                             }

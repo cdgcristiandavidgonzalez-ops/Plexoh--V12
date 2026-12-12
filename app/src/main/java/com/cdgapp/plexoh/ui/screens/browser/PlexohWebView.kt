@@ -381,17 +381,9 @@ fun PlexohWebView(
                     }
 
                     try {
-                        val normalizedMime = mimeType?.lowercase().orEmpty()
-                        val lowerName = fileName.lowercase()
-                        val downloadCategory = when {
-                            normalizedMime.startsWith("image/") ||
-                                lowerName.matches(Regex(""".+\.(jpg|jpeg|png|gif|webp|bmp|heic|heif)$""")) -> "Imágenes"
-                            normalizedMime.startsWith("audio/") ||
-                                lowerName.matches(Regex(""".+\.(mp3|m4a|aac|flac|wav|ogg|opus)$""")) -> "Música"
-                            normalizedMime.startsWith("video/") ||
-                                lowerName.matches(Regex(""".+\.(mp4|mkv|webm|mov|avi|m4v|3gp)$""")) -> "Plexoh"
-                            else -> "Otros"
-                        }
+                        val downloadCategory = BrowserDownloadClassifier
+                            .classify(mimeType, fileName)
+                            .folderName
                         val request = DownloadManager.Request(downloadUri)
                             .setTitle(fileName)
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
