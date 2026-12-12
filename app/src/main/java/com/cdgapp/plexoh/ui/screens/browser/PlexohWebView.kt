@@ -220,6 +220,7 @@ fun PlexohWebView(
     streamSnifferEngine: StreamSnifferEngine,
     shieldConfig: ShieldConfig,
     userAgentMode: UserAgentMode,
+    blockVideoPreload: Boolean = false,
     isIncognito: Boolean = false,
     onUrlChanged: (String) -> Unit,
     onUserAgentChanged: (String) -> Unit = {},
@@ -233,6 +234,8 @@ fun PlexohWebView(
 ) {
     val latestConfig = remember { mutableStateOf(shieldConfig) }
     latestConfig.value = shieldConfig
+    val latestBlockVideoPreload = remember { mutableStateOf(blockVideoPreload) }
+    latestBlockVideoPreload.value = blockVideoPreload
 
     val pageState = remember { WebPageState() }
     val jsBridge = remember(
@@ -308,23 +311,27 @@ fun PlexohWebView(
                     if (!bundle.isEmpty) {
                         onSaveState(bundle)
                     }
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                 } else {
                     wv.clearHistory()
                     wv.clearFormData()
                     wv.clearCache(false)
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("PlexohShieldBridge")
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.destroy()
+                    controller.webView = null
                 }
-                wv.stopLoading()
-                wv.removeJavascriptInterface("PlexohShieldBridge")
-                wv.destroy()
             }
-            controller.webView = null
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
+            val existingView = controller.webView
+            val webView = existingView ?: WebView(ctx)
+            webView.apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -374,12 +381,15 @@ fun PlexohWebView(
                     }
 
                     try {
+                        val downloadCategory = BrowserDownloadClassifier
+                            .classify(mimeType, fileName)
+                            .folderName
                         val request = DownloadManager.Request(downloadUri)
                             .setTitle(fileName)
                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                             .setDestinationInExternalPublicDir(
                                 Environment.DIRECTORY_DOWNLOADS,
-                                "Plexoh/$fileName"
+                                "Plexoh/$downloadCategory/$fileName"
                             )
                         mimeType?.takeIf { it.isNotBlank() }?.let(request::setMimeType)
                         userAgent?.takeIf { it.isNotBlank() }?.let {
@@ -438,6 +448,50 @@ fun PlexohWebView(
                         }
                         controller.syncNavigationFlags()
                         view?.evaluateJavascript(buildAntiPopupScript(latestConfig.value), null)
+                        if (latestBlockVideoPreload.value) {
+                            view?.evaluateJavascript(
+                                """
+                                (function(){
+                                  if(window.__plexohNoVideoPreload)return;
+                                  window.__plexohNoVideoPreload=true;
+                                  window.__plexohUserGesture=false;
+                                  document.addEventListener('pointerdown',function(){
+                                    window.__plexohUserGesture=true;
+                                  },true);
+                                  var block=function(root){
+                                    if(root.matches&&root.matches('video')){
+                                      root.preload='none';
+                                      root.setAttribute('preload','none');
+                                      if(!window.__plexohUserGesture)root.pause();
+                                    }
+                                    if(root.querySelectorAll)root.querySelectorAll('video').forEach(function(v){
+                                      v.preload='none';
+                                      v.setAttribute('preload','none');
+                                      if(!window.__plexohUserGesture)v.pause();
+                                    });
+                                  };
+                                  block(document);
+                                  new MutationObserver(function(records){
+                                    records.forEach(function(record){
+                                      record.addedNodes.forEach(function(node){
+                                        if(node.nodeType===1)block(node);
+                                      });
+                                    });
+                                  }).observe(document.documentElement,{childList:true,subtree:true});
+                                  var originalPlay=HTMLMediaElement.prototype.play;
+                                  HTMLMediaElement.prototype.play=function(){
+                                    if(this instanceof HTMLVideoElement&&!window.__plexohUserGesture){
+                                      this.preload='none';
+                                      this.pause();
+                                      return Promise.reject(new DOMException('Playback requires user interaction','NotAllowedError'));
+                                    }
+                                    return originalPlay.apply(this,arguments);
+                                  };
+                                })();
+                                """.trimIndent(),
+                                null
+                            )
+                        }
                         view?.evaluateJavascript(buildSpaObserverScript(), null)
                         view?.evaluateJavascript(buildSocialPostObserverScript(), null)
                         view?.evaluateJavascript(buildPassiveMediaObserverScript(), null)

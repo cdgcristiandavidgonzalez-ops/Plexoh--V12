@@ -43,6 +43,14 @@ class SnifferViewModel @Inject constructor(
         .map { it.snifferFilter }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SnifferFilterConfig())
 
+    val continuousSnifferPlayback: StateFlow<Boolean> = preferences.state
+        .map { it.continuousSnifferPlayback }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setContinuousSnifferPlayback(enabled: Boolean) {
+        preferences.setContinuousSnifferPlayback(enabled)
+    }
+
     /**
      * Fuente de datos principal refactorizada: 
      * Filtra y agrupa los flujos para evitar duplicados en la UI.

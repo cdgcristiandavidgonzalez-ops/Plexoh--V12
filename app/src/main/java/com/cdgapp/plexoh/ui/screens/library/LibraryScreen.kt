@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
@@ -51,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
@@ -109,9 +112,14 @@ fun LibraryScreen(
     val isRegeneratingThumbnails by viewModel.isRegeneratingThumbnails.collectAsStateWithLifecycle()
     val selectedItemIds by viewModel.selectedItemIds.collectAsStateWithLifecycle()
     val isSelectionMode by viewModel.isSelectionMode.collectAsStateWithLifecycle()
+    val selectedDownloadIds by viewModel.selectedDownloadIds.collectAsStateWithLifecycle()
     val libraryFeedback by viewModel.libraryFeedback.collectAsStateWithLifecycle()
 
     var playingItem by remember { mutableStateOf<LibraryItem?>(null) }
+    var playingStartPositionMs by remember { mutableStateOf(0L) }
+    var trimTarget by remember { mutableStateOf<LibraryItem?>(null) }
+    var trimStartSeconds by remember { mutableStateOf(0f) }
+    var trimEndSeconds by remember { mutableStateOf(0f) }
     var playingHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var playingPlaylist by remember { mutableStateOf<List<LibraryItem>>(emptyList()) }
     var playingIsRemoteStream by remember { mutableStateOf(false) }
@@ -119,6 +127,7 @@ fun LibraryScreen(
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showCancelDownloadsConfirmation by remember { mutableStateOf(false) }
     var playlistNameInput by remember { mutableStateOf("") }
     var exportName by remember { mutableStateOf("Plexoh") }
     var exportAsM3u8 by remember { mutableStateOf(true) }
@@ -210,6 +219,9 @@ fun LibraryScreen(
                 LibraryFilterTab.MUSIC -> LibraryFilterHelpers.isAudioItem(item)
                 LibraryFilterTab.IMAGES -> LibraryFilterHelpers.isImageItem(item)
                 LibraryFilterTab.BATCHES -> item.isBatchItem || item.category == MediaCategory.BATCH
+                LibraryFilterTab.OTHER -> item.category == MediaCategory.OTHER &&
+                    !LibraryFilterHelpers.isImageItem(item) &&
+                    !LibraryFilterHelpers.isAudioItem(item)
                 LibraryFilterTab.WATCH_LATER -> false
             }
             val matchesPlatform = selectedPlatform.key == null ||
@@ -227,8 +239,11 @@ fun LibraryScreen(
         }
     }
 
-    val selectableVideoIds = remember(filteredCompleted) {
-        filteredCompleted.filter(LibraryFilterHelpers::isVideoItem).map { it.id }
+    val selectableLibraryItemIds = remember(filteredCompleted) { filteredCompleted.map { it.id } }
+    val selectedVideoItems = remember(filteredCompleted, selectedItemIds) {
+        filteredCompleted.filter {
+            it.id in selectedItemIds && LibraryFilterHelpers.isVideoItem(it)
+        }
     }
 
     fun requestCast(item: LibraryItem) {
@@ -308,6 +323,7 @@ fun LibraryScreen(
             val audioIdx = audioQueue.indexOfFirst { it.id == clickedItem.id }.coerceAtLeast(0)
             viewModel.playLocalAudioItems(audioQueue, audioIdx)
         } else {
+            playingStartPositionMs = 0L
             playingPlaylist = filteredCompleted
             playingHeaders = emptyMap()
             playingIsRemoteStream = false
@@ -324,7 +340,9 @@ fun LibraryScreen(
                     viewModel.playLocalAudioItems(audioQueue, 0)
                 }
             } else {
+                playingStartPositionMs = 0L
                 playingPlaylist = filteredCompleted
+                playingStartPositionMs = 0L
                 playingHeaders = emptyMap()
                 playingIsRemoteStream = false
                 playingItem = firstItem
@@ -363,6 +381,7 @@ fun LibraryScreen(
                             playlistNameInput = "Ver Después"
                             showAddToPlaylistDialog = true
                         },
+                        enabled = selectedVideoItems.isNotEmpty(),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.PlaylistAdd, null, modifier = Modifier.size(16.dp))
@@ -371,6 +390,7 @@ fun LibraryScreen(
                     }
                     OutlinedButton(
                         onClick = { showExportDialog = true },
+                        enabled = selectedVideoItems.isNotEmpty(),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Exportar")
@@ -405,7 +425,7 @@ fun LibraryScreen(
                     ) {
                         if (selectedTab != LibraryFilterTab.WATCH_LATER &&
                             selectedTab != LibraryFilterTab.DOWNLOADING &&
-                            selectableVideoIds.isNotEmpty()
+                            selectableLibraryItemIds.isNotEmpty()
                         ) {
                             OutlinedButton(
                                 onClick = { viewModel.setSelectionMode(!isSelectionMode) },
@@ -416,7 +436,7 @@ fun LibraryScreen(
                             }
                             if (isSelectionMode) {
                                 OutlinedButton(
-                                    onClick = { viewModel.toggleSelectAll(selectableVideoIds) },
+                                    onClick = { viewModel.toggleSelectAll(selectableLibraryItemIds) },
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
@@ -580,6 +600,68 @@ fun LibraryScreen(
                                 color = PlexohColors.ElectricCyan
                             )
                         }
+                        item(key = "downloading_actions") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.selectAllDownloads(filteredActiveDownloads.map { it.downloadId })
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.SelectAll, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (selectedDownloadIds.size == filteredActiveDownloads.size &&
+                                            filteredActiveDownloads.isNotEmpty()
+                                        ) "Deseleccionar" else "Seleccionar todo"
+                                    )
+                                }
+                                val targetIds = if (selectedDownloadIds.isNotEmpty()) {
+                                    selectedDownloadIds
+                                } else {
+                                    filteredActiveDownloads.map { it.downloadId }.toSet()
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val hasActive = filteredActiveDownloads.any {
+                                            it.downloadId in targetIds &&
+                                                it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                        }
+                                        if (hasActive) viewModel.pauseSelectedDownloads(targetIds)
+                                        else viewModel.resumeSelectedDownloads(targetIds)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        if (filteredActiveDownloads.any {
+                                                it.downloadId in targetIds &&
+                                                    it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                            }) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (filteredActiveDownloads.any {
+                                                it.downloadId in targetIds &&
+                                                    it.status != com.cdgapp.plexoh.domain.model.DownloadStatus.PAUSED
+                                            }) "Pausar" else "Reanudar"
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { showCancelDownloadsConfirmation = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Cancelar")
+                                }
+                            }
+                        }
                         if (filteredActiveDownloads.isEmpty()) {
                             item(key = "empty_downloading") {
                                 EmptyLibraryCard("No hay archivos en cola ni descargándose actualmente.")
@@ -638,6 +720,7 @@ fun LibraryScreen(
                                             }
                                             else -> {
                                                 val asPlaylist = filteredWatchLater.map(::watchLaterToLibraryItem)
+                                                playingStartPositionMs = 0L
                                                 playingPlaylist = asPlaylist
                                                 playingHeaders = firstItem.headers
                                                 playingIsRemoteStream = true
@@ -684,6 +767,7 @@ fun LibraryScreen(
                                                         headers = wlItem.headers
                                                     )
                                                 } else {
+                                                    playingStartPositionMs = 0L
                                                     playingPlaylist = emptyList()
                                                     playingHeaders = wlItem.headers
                                                     playingIsRemoteStream = true
@@ -756,19 +840,20 @@ fun LibraryScreen(
                                     LibraryItemCard(
                                         item = item,
                                         onClick = {
-                                            if (isSelectionMode && LibraryFilterHelpers.isVideoItem(item)) {
+                                            if (isSelectionMode) {
                                                 viewModel.toggleItemSelection(item.id)
                                             } else {
                                                 launchCompletedPlayback(item)
                                             }
                                         },
-                                        onLongClick = {
-                                            if (LibraryFilterHelpers.isVideoItem(item)) {
-                                                viewModel.toggleItemSelection(item.id)
-                                            }
-                                        },
+                                        onLongClick = { viewModel.toggleItemSelection(item.id) },
                                         onCast = { requestCast(item) },
-                                        selectionMode = isSelectionMode && LibraryFilterHelpers.isVideoItem(item),
+                                        onTrim = {
+                                            trimTarget = item
+                                            trimStartSeconds = 0f
+                                            trimEndSeconds = item.durationSeconds.toFloat()
+                                        },
+                                        selectionMode = isSelectionMode,
                                         selected = item.id in selectedItemIds
                                     )
                                 }
@@ -843,19 +928,20 @@ fun LibraryScreen(
                                 LibraryItemCard(
                                     item = item,
                                     onClick = {
-                                        if (isSelectionMode && LibraryFilterHelpers.isVideoItem(item)) {
+                                        if (isSelectionMode) {
                                             viewModel.toggleItemSelection(item.id)
                                         } else {
                                             launchCompletedPlayback(item)
                                         }
                                     },
-                                    onLongClick = {
-                                        if (LibraryFilterHelpers.isVideoItem(item)) {
-                                            viewModel.toggleItemSelection(item.id)
-                                        }
-                                    },
+                                    onLongClick = { viewModel.toggleItemSelection(item.id) },
                                     onCast = { requestCast(item) },
-                                    selectionMode = isSelectionMode && LibraryFilterHelpers.isVideoItem(item),
+                                    onTrim = {
+                                        trimTarget = item
+                                        trimStartSeconds = 0f
+                                        trimEndSeconds = item.durationSeconds.toFloat()
+                                    },
+                                    selectionMode = isSelectionMode,
                                     selected = item.id in selectedItemIds
                                 )
                             }
@@ -873,6 +959,7 @@ fun LibraryScreen(
             headers = playingHeaders,
             playlist = playingPlaylist,
             allowExternalShare = !playingIsRemoteStream,
+            initialPositionMs = playingStartPositionMs,
             onDismiss = { playingItem = null },
             onError = { msg -> uiScope.launch { snackbarHostState.showSnackbar(msg) } }
         )
@@ -898,6 +985,34 @@ fun LibraryScreen(
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirmation = false }) {
                     Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showCancelDownloadsConfirmation) {
+        val targetIds = if (selectedDownloadIds.isNotEmpty()) {
+            selectedDownloadIds
+        } else {
+            filteredActiveDownloads.map { it.downloadId }.toSet()
+        }
+        AlertDialog(
+            onDismissRequest = { showCancelDownloadsConfirmation = false },
+            title = { Text("Cancelar descargas") },
+            text = { Text("Se cancelarán ${targetIds.size} descarga(s) seleccionada(s) y se limpiarán sus archivos temporales.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCancelDownloadsConfirmation = false
+                        viewModel.cancelSelectedDownloads(targetIds)
+                    }
+                ) {
+                    Text("Cancelar descargas", color = PlexohColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelDownloadsConfirmation = false }) {
+                    Text("No cancelar")
                 }
             }
         )
@@ -996,6 +1111,76 @@ fun LibraryScreen(
             }
         )
     }
+
+    val trimItem = trimTarget
+    if (trimItem != null) {
+        val durationSeconds = trimItem.durationSeconds.toFloat()
+        AlertDialog(
+            onDismissRequest = { trimTarget = null },
+            title = { Text("Recortar video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (durationSeconds < 2f) {
+                        Text("No hay duración suficiente para recortar este video.")
+                    } else {
+                        Text("Inicio: ${formatTrimTime(trimStartSeconds)}")
+                        Slider(
+                            value = trimStartSeconds,
+                            onValueChange = { trimStartSeconds = it.coerceAtMost(trimEndSeconds - 1f) },
+                            valueRange = 0f..(durationSeconds - 1f)
+                        )
+                        Text("Fin: ${formatTrimTime(trimEndSeconds)}")
+                        Slider(
+                            value = trimEndSeconds,
+                            onValueChange = { trimEndSeconds = it.coerceAtLeast(trimStartSeconds + 1f) },
+                            valueRange = (trimStartSeconds + 1f)..durationSeconds
+                        )
+                        Text("El original se conserva. Para evitar recodificar, el inicio puede ajustarse al fotograma clave anterior.")
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(
+                        enabled = durationSeconds >= 2f,
+                        onClick = {
+                            playingStartPositionMs = (trimStartSeconds * 1_000).toLong()
+                            playingPlaylist = emptyList()
+                            playingHeaders = emptyMap()
+                            playingIsRemoteStream = false
+                            playingItem = trimItem
+                        }
+                    ) {
+                        Text("Vista previa")
+                    }
+                    TextButton(
+                        enabled = durationSeconds >= 2f && trimEndSeconds > trimStartSeconds,
+                        onClick = {
+                            viewModel.trimVideo(
+                                context = context,
+                                item = trimItem,
+                                startTimeMs = (trimStartSeconds * 1_000).toLong(),
+                                endTimeMs = (trimEndSeconds * 1_000).toLong()
+                            )
+                            trimTarget = null
+                        }
+                    ) {
+                        Text("Guardar recorte")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { trimTarget = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+private fun formatTrimTime(seconds: Float): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    return "%02d:%02d".format(total / 60, total % 60)
 }
 
 @Composable

@@ -104,6 +104,24 @@ class BrowserViewModel @Inject constructor(
 
     private var deepExtractionJob: Job? = null
     private var persistTabsJob: Job? = null
+    private val webViewControllers = mutableMapOf<String, PlexohWebViewController>()
+
+    fun webViewController(tabId: String): PlexohWebViewController =
+        webViewControllers.getOrPut(tabId) { PlexohWebViewController() }
+
+    override fun onCleared() {
+        webViewControllers.values.forEach { controller ->
+            controller.webView?.let { webView ->
+                webView.stopLoading()
+                webView.removeJavascriptInterface("PlexohShieldBridge")
+                (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+                webView.destroy()
+                controller.webView = null
+            }
+        }
+        webViewControllers.clear()
+        super.onCleared()
+    }
 
     val blockedCount: StateFlow<Int> = shieldFilterProvider.blockedCount
     val shieldConfig = shieldFilterProvider.shieldConfig
@@ -112,6 +130,13 @@ class BrowserViewModel @Inject constructor(
     val searchEngine: StateFlow<DefaultSearchEngine> = preferences.state
         .map { it.searchEngine }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DefaultSearchEngine.DUCKDUCKGO)
+    val blockWebVideoPreload: StateFlow<Boolean> = preferences.state
+        .map { it.blockWebVideoPreload }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun setBlockWebVideoPreload(enabled: Boolean) {
+        preferences.setBlockWebVideoPreload(enabled)
+    }
 
     val userAgentMode: StateFlow<UserAgentMode> = preferences.state
         .map { it.userAgentMode }

@@ -209,9 +209,8 @@ class ShareDownloadActivity : ComponentActivity() {
             val settings = runCatching { settingsStore.settings.first() }.getOrNull()
             val fixedQuality = when {
                 settings == null -> null
-                settings.downloadQuality != YouTubeHubQuality.AUTO -> settings.downloadQuality
-                settings.directDownload1080p -> YouTubeHubQuality.P1080
-                else -> null
+                settings.showShareQualitySelector -> null
+                else -> YouTubeHubQuality.P1080
             }
 
             if (fixedQuality != null) {

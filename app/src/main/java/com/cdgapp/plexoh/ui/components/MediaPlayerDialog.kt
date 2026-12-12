@@ -148,6 +148,7 @@ fun MediaPlayerDialog(
     headers: Map<String, String> = emptyMap(),
     playlist: List<LibraryItem> = emptyList(),
     allowExternalShare: Boolean = true,
+    initialPositionMs: Long = 0L,
     onDismiss: () -> Unit,
     onError: (String) -> Unit,
     onCastClick: ((LibraryItem) -> Unit)? = null
@@ -165,12 +166,13 @@ fun MediaPlayerDialog(
             headers = headers
         )
     }
-    val request = remember(item, headers, playlist, allowExternalShare, castAction) {
+    val request = remember(item, headers, playlist, allowExternalShare, initialPositionMs, castAction) {
         ActiveVideoRequest(
             item = item,
             headers = headers,
             playlist = playlist,
             allowExternalShare = allowExternalShare,
+            initialPositionMs = initialPositionMs,
             onDismiss = onDismiss,
             onError = onError,
             onCastClick = castAction
@@ -212,7 +214,7 @@ fun PlexohVideoPlayerOverlay(
     }
     var activeItem by remember(request.item) { mutableStateOf(request.item) }
     var activeIndex by remember(request.item.id, startIndex) { mutableIntStateOf(startIndex) }
-    var resumePositionMs by remember(request.item.id) { mutableLongStateOf(0L) }
+    var resumePositionMs by remember(request.item.id) { mutableLongStateOf(request.initialPositionMs.coerceAtLeast(0L)) }
 
     var isFullscreen by remember(request.item.id) { mutableStateOf(false) }
     var fillScreenZoom by remember(request.item.id) { mutableStateOf(false) }
@@ -280,9 +282,9 @@ fun PlexohVideoPlayerOverlay(
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
                 activity.requestedOrientation = if (forceLandscape) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 } else {
-                    originalOrientation
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
@@ -330,14 +332,7 @@ fun PlexohVideoPlayerOverlay(
     }
 
     fun toggleFullscreen() {
-        val next = !isFullscreen
-        isFullscreen = next
-        if (next) {
-            val isLandscapeVideo = liveMetrics.width > liveMetrics.height && liveMetrics.width > 0
-            forceLandscape = isLandscapeVideo
-        } else {
-            forceLandscape = false
-        }
+        isFullscreen = !isFullscreen
     }
 
     if (isInPipMode && !isAudioOnly && !isImageOnly) {
@@ -365,6 +360,7 @@ fun PlexohVideoPlayerOverlay(
                 onActiveItemChanged = handleActiveItemChanged,
                 onError = request.onError,
                 resolveUri = ::resolvePlayableUri,
+                initialPositionMs = resumePositionMs,
                 onCodecFallbackToLibVlc = { posMs ->
                     resumePositionMs = posMs
                     activityCoordinator.markMedia3CodecFallback(activeItem.id)
@@ -411,6 +407,7 @@ fun PlexohVideoPlayerOverlay(
                     onActiveItemChanged = handleActiveItemChanged,
                     onError = request.onError,
                     resolveUri = ::resolvePlayableUri,
+                    initialPositionMs = resumePositionMs,
                     onCodecFallbackToLibVlc = { posMs ->
                         resumePositionMs = posMs
                         activityCoordinator.markMedia3CodecFallback(activeItem.id)
@@ -1308,6 +1305,7 @@ private fun mimeTypeFor(item: LibraryItem): String {
         MediaCategory.AUDIO -> "audio/*"
         MediaCategory.VIDEO -> "video/*"
         MediaCategory.BATCH -> "*/*"
+        MediaCategory.OTHER -> "*/*"
     }
 }
 

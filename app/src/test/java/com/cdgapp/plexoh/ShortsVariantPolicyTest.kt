@@ -4,6 +4,7 @@ import com.cdgapp.plexoh.data.engines.newpipe.ShortPlaybackSources
 import com.cdgapp.plexoh.data.engines.newpipe.YouTubeVideoVariant
 import com.cdgapp.plexoh.data.preferences.YouTubeHubQuality
 import com.cdgapp.plexoh.ui.screens.shorts.preferredYouTubeVariant
+import com.cdgapp.plexoh.ui.screens.shorts.shouldUseAdaptiveYouTubePlayback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -106,5 +107,37 @@ class ShortsVariantPolicyTest {
         )
         assertFalse(chosen?.videoOnly ?: true)
         assertEquals("https://cdn.example.com/720_hls.m3u8", chosen?.videoUrl)
+    }
+
+    @Test
+    fun autoQualityUsesAdaptiveManifestUnlessAudioIsDubbed() {
+        assertTrue(
+            shouldUseAdaptiveYouTubePlayback(
+                quality = YouTubeHubQuality.AUTO,
+                adaptiveVideoUrl = "https://cdn.example.com/master.m3u8",
+                isNonOriginalAudio = false
+            )
+        )
+        assertFalse(
+            shouldUseAdaptiveYouTubePlayback(
+                quality = YouTubeHubQuality.P720,
+                adaptiveVideoUrl = "https://cdn.example.com/master.m3u8",
+                isNonOriginalAudio = false
+            )
+        )
+        assertFalse(
+            shouldUseAdaptiveYouTubePlayback(
+                quality = YouTubeHubQuality.AUTO,
+                adaptiveVideoUrl = "https://cdn.example.com/master.m3u8",
+                isNonOriginalAudio = true
+            )
+        )
+        assertFalse(
+            shouldUseAdaptiveYouTubePlayback(
+                quality = YouTubeHubQuality.AUTO,
+                adaptiveVideoUrl = null,
+                isNonOriginalAudio = false
+            )
+        )
     }
 }

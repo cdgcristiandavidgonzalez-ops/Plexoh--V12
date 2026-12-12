@@ -431,10 +431,16 @@ class MediaDownloadWorker @AssistedInject constructor(
         speedLabel: String? = null,
         downloadedBytes: Long = 0L,
         totalBytes: Long = 0L
-    ) = NotificationCompat.Builder(appContext, CHANNEL_ID)
+    ): android.app.Notification {
+        val preparing = progress <= 0 && downloadedBytes <= 0L && totalBytes <= 0L && !isProcessing
+        return NotificationCompat.Builder(appContext, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
         .setContentTitle(
-            if (isProcessing) "Procesando archivo..." else "Descargando • ${progress.coerceIn(0, 100)}%"
+            when {
+                preparing -> "Preparando descarga..."
+                isProcessing -> "Procesando archivo..."
+                else -> "Descargando • ${progress.coerceIn(0, 100)}%"
+            }
         )
         .setContentText(
             buildString {
@@ -455,11 +461,16 @@ class MediaDownloadWorker @AssistedInject constructor(
                 }
             }
         )
-        .setProgress(100, progress.coerceIn(0, 100), isProcessing)
+        .setProgress(
+            if (preparing) 0 else 100,
+            if (preparing) 0 else progress.coerceIn(0, 100),
+            preparing || isProcessing
+        )
         .setOnlyAlertOnce(true)
         .setOngoing(true)
         .setAutoCancel(false)
         .build()
+    }
 
     private fun formatBytes(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"

@@ -23,7 +23,8 @@ enum class YouTubeHubQuality(val label: String, val height: Int?) {
     AUTO("Auto", null),
     P1080("1080p", 1080),
     P720("720p", 720),
-    P480("480p", 480)
+    P480("480p", 480),
+    P360("360p", 360)
 }
 
 data class FollowedYouTubeChannel(
@@ -47,6 +48,7 @@ data class YouTubeHubSettings(
     val playerGestures: Boolean = true,
     val showCategoryChips: Boolean = false,
     val directDownload1080p: Boolean = false,
+    val showShareQualitySelector: Boolean = true,
     val playbackQuality: YouTubeHubQuality = YouTubeHubQuality.AUTO,
     val downloadQuality: YouTubeHubQuality = YouTubeHubQuality.AUTO,
     val autoPlayNextVideo: Boolean = true,
@@ -83,6 +85,7 @@ class YouTubeHubSettingsStore @Inject constructor(
             playerGestures = prefs[PLAYER_GESTURES] ?: true,
             showCategoryChips = prefs[SHOW_CATEGORY_CHIPS] ?: false,
             directDownload1080p = prefs[DIRECT_DOWNLOAD_1080P] ?: false,
+            showShareQualitySelector = prefs[SHOW_SHARE_QUALITY_SELECTOR] ?: true,
             playbackQuality = enumValue(prefs[PLAYBACK_QUALITY], YouTubeHubQuality.AUTO),
             downloadQuality = enumValue(prefs[DOWNLOAD_QUALITY], YouTubeHubQuality.AUTO),
             autoPlayNextVideo = prefs[AUTO_PLAY_NEXT_VIDEO] ?: true,
@@ -110,6 +113,8 @@ class YouTubeHubSettingsStore @Inject constructor(
     suspend fun setPlayerGestures(enabled: Boolean) = setBoolean(PLAYER_GESTURES, enabled)
     suspend fun setShowCategoryChips(enabled: Boolean) = setBoolean(SHOW_CATEGORY_CHIPS, enabled)
     suspend fun setDirectDownload1080p(enabled: Boolean) = setBoolean(DIRECT_DOWNLOAD_1080P, enabled)
+    suspend fun setShowShareQualitySelector(enabled: Boolean) =
+        setBoolean(SHOW_SHARE_QUALITY_SELECTOR, enabled)
     suspend fun setPlaybackQuality(quality: YouTubeHubQuality) =
         setString(PLAYBACK_QUALITY, quality.name)
     suspend fun setDownloadQuality(quality: YouTubeHubQuality) =
@@ -247,6 +252,7 @@ class YouTubeHubSettingsStore @Inject constructor(
         val PLAYER_GESTURES = booleanPreferencesKey("player_gestures")
         val SHOW_CATEGORY_CHIPS = booleanPreferencesKey("show_category_chips")
         val DIRECT_DOWNLOAD_1080P = booleanPreferencesKey("direct_download_1080p")
+        val SHOW_SHARE_QUALITY_SELECTOR = booleanPreferencesKey("show_share_quality_selector")
         val PLAYBACK_QUALITY = stringPreferencesKey("playback_quality")
         val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
         val AUTO_PLAY_NEXT_VIDEO = booleanPreferencesKey("auto_play_next_video")

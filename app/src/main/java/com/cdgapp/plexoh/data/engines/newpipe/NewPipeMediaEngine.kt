@@ -153,7 +153,9 @@ data class ShortPlaybackSources(
     val uploaderUrl: String? = null,
     val relatedItems: List<ShortVideoItem> = emptyList(),
     val isMusicContent: Boolean = false,
-    val httpHeaders: Map<String, String> = emptyMap()
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val adaptiveVideoUrl: String? = null,
+    val adaptiveVideoHeaders: Map<String, String> = emptyMap()
 )
 
 data class YouTubeVideoVariant(
@@ -1319,7 +1321,8 @@ class NewPipeMediaEngine @Inject constructor(
             viewCount = info.viewCount.takeIf { it >= 0L },
             uploaderUrl = info.uploaderUrl?.takeIf { it.isNotBlank() },
             relatedItems = related,
-            isMusicContent = isMusicContent
+            isMusicContent = isMusicContent,
+            adaptiveVideoUrl = hlsFallbackUrl
         )
     }
 
@@ -1592,6 +1595,9 @@ class NewPipeMediaEngine @Inject constructor(
 
         val mergedVariants = mergeVariants(existing?.availableVariants.orEmpty(), ytVariants)
         val mergedAudioTracks = mergeAudioTracks(existing?.availableAudioTracks.orEmpty(), ytAudioTracks)
+        val adaptiveVideo = hlsVideoCandidates
+            .filter { isAdaptiveHlsMaster(it.url) }
+            .maxWithOrNull(ytComparator)
         val bestVariant = mergedVariants.firstOrNull()
         val chosenVideoUrl = bestVariant?.videoUrl ?: existing?.videoUrl ?: error("No video stream found")
         val chosenAudioUrl = selectPreferredDefaultAudioUrl(mergedAudioTracks)
@@ -1642,9 +1648,17 @@ class NewPipeMediaEngine @Inject constructor(
                 .takeIf { it.isNotBlank() && it != "null" },
             relatedItems = existing?.relatedItems.orEmpty(),
             isMusicContent = detectedMusic,
-            httpHeaders = chosenHeaders
+            httpHeaders = chosenHeaders,
+            adaptiveVideoUrl = adaptiveVideo?.url ?: existing?.adaptiveVideoUrl,
+            adaptiveVideoHeaders = adaptiveVideo?.httpHeaders
+                ?.takeIf { it.isNotEmpty() }
+                ?: existing?.adaptiveVideoHeaders.orEmpty()
         )
     }
+
+    private fun isAdaptiveHlsMaster(url: String): Boolean =
+        url.contains("/hls_playlist/", ignoreCase = true) ||
+            url.contains("/master.m3u8", ignoreCase = true)
 
     private fun hasPlayableStreamsInJson(raw: String): Boolean {
         val jsonLine = raw.lineSequence().lastOrNull { it.trimStart().startsWith("{") } ?: return false

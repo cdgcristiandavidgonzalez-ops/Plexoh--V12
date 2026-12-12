@@ -45,6 +45,12 @@ import com.cdgapp.plexoh.ui.state.LocalActivityCoordinator
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private enum class SnifferStreamSort {
+    RECENT,
+    SIZE,
+    RESOLUTION
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SnifferScreen(
@@ -54,6 +60,7 @@ fun SnifferScreen(
 ) {
     val groupedStreams by viewModel.groupedStreams.collectAsStateWithLifecycle()
     val filterConfig by viewModel.filterConfig.collectAsStateWithLifecycle()
+    val continuousSnifferPlayback by viewModel.continuousSnifferPlayback.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val playlistNames by viewModel.playlistNames.collectAsStateWithLifecycle()
 
@@ -84,9 +91,40 @@ fun SnifferScreen(
     }
     
     var showShortsOnly by remember { mutableStateOf(false) }
-    val visibleGroups = remember(groupedStreams, showShortsOnly) {
-        (if (showShortsOnly) groupedStreams.filter { it.isYouTubeShort } else groupedStreams)
+    var streamSort by remember { mutableStateOf(SnifferStreamSort.RECENT) }
+    val visibleGroups = remember(groupedStreams, showShortsOnly, streamSort) {
+        val groups = (if (showShortsOnly) groupedStreams.filter { it.isYouTubeShort } else groupedStreams)
             .distinctBy { it.id }
+        when (streamSort) {
+            SnifferStreamSort.RECENT -> groups.sortedByDescending { it.detectedAtMillis }
+            SnifferStreamSort.SIZE -> groups.sortedByDescending { group ->
+                group.variants.maxOfOrNull { it.estimatedBytes ?: 0L } ?: 0L
+            }
+            SnifferStreamSort.RESOLUTION -> groups.sortedByDescending { group ->
+                group.bestResolution.filter(Char::isDigit).toIntOrNull() ?: 0
+            }
+        }
+    }
+    val continuousPlaylist = remember(visibleGroups, continuousSnifferPlayback) {
+        if (!continuousSnifferPlayback) {
+            emptyList()
+        } else {
+            visibleGroups.mapNotNull { group ->
+                val stream = group.variants.firstOrNull { !it.isAudioOnly && !it.isImage } ?: return@mapNotNull null
+                LibraryItem(
+                    id = stream.id,
+                    title = stream.title,
+                    category = MediaCategory.VIDEO,
+                    resolutionOrCodec = stream.resolutionHint ?: stream.protocol.displayBadge,
+                    sizeLabel = stream.protocol.displayBadge,
+                    sizeBytes = stream.estimatedBytes ?: 0L,
+                    filePath = stream.url,
+                    createdAtMillis = stream.detectedAtMillis,
+                    sourceUrl = stream.url,
+                    thumbnailPath = stream.thumbnailUrl
+                )
+            }
+        }
     }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
@@ -248,6 +286,38 @@ fun SnifferScreen(
                     },
                     label = { Text("YouTube Shorts") }
                 )
+                SnifferStreamSort.entries.forEach { sort ->
+                    FilterChip(
+                        selected = streamSort == sort,
+                        onClick = { streamSort = sort },
+                        label = {
+                            Text(
+                                when (sort) {
+                                    SnifferStreamSort.RECENT -> "Recientes"
+                                    SnifferStreamSort.SIZE -> "Tamaño"
+                                    SnifferStreamSort.RESOLUTION -> "Resolución"
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Reproducción continua en Sniffer",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Switch(
+                    checked = continuousSnifferPlayback,
+                    onCheckedChange = viewModel::setContinuousSnifferPlayback
+                )
             }
 
             if (visibleGroups.isEmpty()) {
@@ -346,6 +416,7 @@ fun SnifferScreen(
                 sourceUrl = preview.url,
                 thumbnailPath = preview.thumbnailUrl
             ),
+            playlist = continuousPlaylist,
             headers = preview.headers,
             allowExternalShare = false,
             onDismiss = viewModel::closePreview,

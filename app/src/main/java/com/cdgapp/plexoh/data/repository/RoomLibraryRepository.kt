@@ -1,6 +1,7 @@
 package com.cdgapp.plexoh.data.repository
 
 import android.content.Context
+import android.app.DownloadManager
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
@@ -100,6 +101,76 @@ class RoomLibraryRepository @Inject constructor(
             downloadDao.upsert(entity)
             enqueueWork(id)
         }
+    }
+
+    override suspend fun registerCompletedFile(
+        title: String,
+        filePath: String,
+        sourceUrl: String,
+        category: MediaCategory,
+        durationSeconds: Long,
+        sizeBytes: Long?,
+        resolution: String?,
+        platform: String,
+        downloadManagerId: Long?,
+        thumbnailPath: String?
+    ) = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(filePath)
+        val contentUri = uri.scheme.equals("content", ignoreCase = true)
+        val contentSizeBytes = if (contentUri) {
+            require(downloadManagerId != null || uri.authority == MediaStore.AUTHORITY) {
+                "Solo se aceptan URI de contenido de MediaStore o descargas de Android."
+            }
+            val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
+                ?: error("No se pudo abrir el archivo final para añadirlo a la Biblioteca.")
+            descriptor.close()
+            0L
+        } else {
+            0L
+        }
+        val file = if (contentUri) {
+            null
+        } else {
+            val path = if (uri.scheme.equals("file", ignoreCase = true)) uri.path.orEmpty() else filePath
+            File(path).canonicalFile.also {
+                require(it.isFile) { "El archivo final no existe y no se puede añadir a la Biblioteca." }
+            }
+        }
+        val storedFilePath = if (contentUri) uri.toString() else requireNotNull(file).absolutePath
+        val actualSizeBytes = sizeBytes?.takeIf { it > 0L } ?: file?.length() ?: contentSizeBytes
+        val fileName = file?.name ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
+        val resolvedTitle = title.ifBlank { fileName.substringBeforeLast('.', fileName) }
+        val format = file?.extension?.takeIf { it.isNotBlank() }
+            ?: resolvedTitle.substringAfterLast('.', "").ifBlank { "bin" }
+        downloadDao.upsert(
+            DownloadItemEntity(
+                id = downloadManagerId?.let { "$BROWSER_DOWNLOAD_ID_PREFIX$it" }
+                    ?: UUID.randomUUID().toString(),
+                sourceUrl = SocialUrlNormalizer.normalize(sourceUrl).ifBlank { storedFilePath },
+                title = resolvedTitle,
+                localFilePath = storedFilePath,
+                format = format,
+                resolution = resolution ?: if (category == MediaCategory.VIDEO) {
+                    "Local"
+                } else {
+                    format.uppercase(Locale.US)
+                },
+                sizeBytes = actualSizeBytes,
+                category = when (category) {
+                    MediaCategory.AUDIO -> "MUSIC"
+                    MediaCategory.OTHER -> "OTHER"
+                    else -> "VIDEO"
+                },
+                status = MediaDownloadWorker.STATUS_COMPLETED,
+                progress = 100,
+                outputDirectory = file?.parent,
+                platform = platform,
+                durationSeconds = durationSeconds.coerceAtLeast(0L),
+                downloadedBytes = actualSizeBytes,
+                enginePreference = downloadManagerId?.let { "$BROWSER_DOWNLOAD_ENGINE_PREFIX$it" },
+                thumbnailPath = thumbnailPath
+            )
+        )
     }
 
     override suspend fun findAlreadyDownloadedUrls(urls: List<String>): Set<String> = withContext(Dispatchers.IO) {
@@ -269,10 +340,34 @@ class RoomLibraryRepository @Inject constructor(
 
     override fun cancelDownload(downloadId: String) {
         repoScope.launch {
-            downloadDao.deleteById(downloadId)
+            val item = downloadDao.getById(downloadId)
             workManager.cancelAllWorkByTag("plexoh_dl_$downloadId")
             runCatching { YoutubeDL.getInstance().destroyProcessById(downloadId) }
+            cleanupPartialDownloadFiles(item)
+            downloadDao.deleteById(downloadId)
         }
+    }
+
+    private fun cleanupPartialDownloadFiles(item: DownloadItemEntity?) {
+        val downloadId = item?.id?.takeIf { it.isNotBlank() } ?: return
+        val shortId = downloadId.take(8)
+        val outputRoots = listOfNotNull(
+            item.outputDirectory?.takeIf { it.isNotBlank() }?.let(::File),
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+            context.filesDir
+        ).distinctBy { it.absolutePath }
+        outputRoots.forEach { directory ->
+            directory.listFiles()
+                ?.filter { file ->
+                    val name = file.name.lowercase(Locale.US)
+                    (file.name.contains("[$shortId]") || file.name.contains(downloadId)) &&
+                        (name.endsWith(".part") || name.contains(".part-frag") || name.endsWith(".tmp"))
+                }
+                ?.forEach { file -> file.delete() }
+        }
+        context.cacheDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("turbo_temp_${downloadId}_") }
+            ?.forEach { it.deleteRecursively() }
     }
 
     override suspend fun deleteCompletedItems(itemIds: List<String>): Int = withContext(Dispatchers.IO) {
@@ -282,8 +377,21 @@ class RoomLibraryRepository @Inject constructor(
             .filter { it.status == MediaDownloadWorker.STATUS_COMPLETED }
         var deletedCount = 0
         for (entity in completed) {
-            val path = entity.localFilePath?.trim().orEmpty()
-            if (path.isNotBlank()) deleteOwnedLibraryFile(path)
+            val browserDownloadManagerId = entity.enginePreference
+                ?.takeIf { it.startsWith(BROWSER_DOWNLOAD_ENGINE_PREFIX) }
+                ?.removePrefix(BROWSER_DOWNLOAD_ENGINE_PREFIX)
+                ?.toLongOrNull()
+            if (browserDownloadManagerId != null) {
+                val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+                    ?: error("No está disponible el servicio de descargas de Android.")
+                val removed = manager.remove(browserDownloadManagerId) > 0
+                check(removed || !checkLocalFileExists(entity.localFilePath)) {
+                    "Android no pudo eliminar la descarga seleccionada."
+                }
+            } else {
+                val path = entity.localFilePath?.trim().orEmpty()
+                if (path.isNotBlank()) deleteOwnedLibraryFile(path)
+            }
             downloadDao.deleteById(entity.id)
             deletedCount++
         }
@@ -539,11 +647,16 @@ class RoomLibraryRepository @Inject constructor(
             rawCat == "MUSIC" || rawCat == "AUDIO" ||
                 ext in AUDIO_EXTENSIONS || fileExt in AUDIO_EXTENSIONS -> MediaCategory.AUDIO
             rawCat == "BATCH" -> MediaCategory.BATCH
+            rawCat == "OTHER" || rawCat == "OTHERS" ||
+                ext in setOf("zip", "rar", "7z", "apk", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt") ||
+                fileExt in setOf("zip", "rar", "7z", "apk", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt") -> MediaCategory.OTHER
             else -> MediaCategory.VIDEO
         }
     }
 
     private companion object {
+        const val BROWSER_DOWNLOAD_ENGINE_PREFIX = "BROWSER_DOWNLOAD_MANAGER:"
+        const val BROWSER_DOWNLOAD_ID_PREFIX = "browser-download-manager-"
         val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "weba")
     }
 

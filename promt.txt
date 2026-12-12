@@ -1,0 +1,96 @@
+Actúa como un arquitecto senior de Android (Kotlin, Jetpack Compose, Media3/ExoPlayer, LibVLC, OkHttp y DLNA/UPnP) trabajando sobre el proyecto **Plexoh** (`com.cdgapp.plexoh`).
+
+### FASE 1: LECTURA Y ANÁLISIS OBLIGATORIO (NO MODIFICAR NADA TODAVÍA)
+1. **Lee primero la estructura completa del proyecto:** Explora los paquetes, pantallas, ViewModels, `ShareReceiverActivity` (o actividad de intents `ACTION_SEND`), motores de descarga/reproducción (`NewPipeMediaEngine`, `YoutubeDLMediaEngine`, `RealStreamSnifferEngine`, `PlexohMediaCache`, etc.), gestor de descargas del WebView (`DownloadListener`), Biblioteca (especialmente **Descargando** y categorías/filtros), Cola de Captura, Ajustes, gestores de DLNA/Cast y componentes de UI existentes.
+2. **Respeta la base actual del código:** Reutiliza los componentes, ventanas flotantes/BottomSheets existentes, colores, estados y dependencias del proyecto. No reescribas módulos ni introduzcas arquitecturas paralelas.
+3. **Detente y presenta el plan:** Antes de editar cualquier archivo, entrégame un resumen estructurado indicando:
+   - Qué archivos exactos vas a modificar o crear.
+   - Qué clases/funciones existentes vas a reutilizar (especialmente la ventana flotante de calidades de video que ya existía en el proyecto).
+   - Cómo vas a resolver cada punto sin romper lo que ya funciona.
+   **Espera mi confirmación explícita antes de aplicar cambios. No ejecutes comandos de compilación.**
+
+---
+
+### OBJETIVOS A CUBRIR EN EL PLAN (FASE 2)
+
+#### 1. Restaurar Ventana Emergente de Calidades de Video y Flujo "Descargar con Plexoh"
+* **Ajuste activable/desactivable para la ventana emergente:**
+  - Agrega (o revisa si ya existe en Ajustes) un interruptor para **"Mostrar selector de calidad al compartir (Descargar con Plexoh)"**.
+  - **Cuando esté ACTIVADO:** Al tocar **"Descargar con Plexoh"** desde el menú Compartir de Android, se abre encima de la app de origen (sin abrir la app principal) la ventana emergente flotante original de Plexoh mostrando:
+    - **Miniatura, título y duración** del video.
+    - **Únicamente las calidades de video disponibles** (ej. 480p, 720p, 1080p, etc., **sin sección de audios**).
+    - Botón principal para **Descargar** la calidad elegida y un botón claro que diga **"Agregar a Cola de Capturas"**.
+  - **Cuando esté DESACTIVADO (descarga directa):** Al tocar **"Descargar con Plexoh"**, intenta descargar automáticamente en **1080p** (calidad predeterminada) sin abrir ventanas. **Regla importante:** Si el video no tiene disponible 1080p o falla el análisis, **no lo descargues en otra calidad ni elimines/descartes el enlace; guárdalo automáticamente en la Cola de Capturas** como pendiente para que no se pierda y el usuario pueda revisarlo luego.
+* **Flujo "Guardar en cola Plexoh" y Cola de Captura:**
+  - Verifica que **"Guardar en cola Plexoh"** en el menú Compartir guarde el enlace silenciosamente en la Cola de Captura con una notificación/Toast breve.
+  - En la pantalla **Cola de Captura**, resuelve redirecciones `/share/` y amplía el timeout de análisis para evitar el error *"Tiempo de espera agotado al analizar"*.
+
+#### 2. Corrección de Bugs Detectados y Controles en Biblioteca > Descargando
+* **Controles en lote en `Biblioteca > Descargando`:**
+  - En la sección **Descargando** dentro de Biblioteca, agrega una barra de acciones rápidas / selección múltiple que permita:
+    - Botón **"Seleccionar todo"** (y deseleccionar).
+    - Botón para **Pausar** (o **Reanudar**) todas las descargas activas/seleccionadas.
+    - Botón para **Cancelar** todas las descargas activas/seleccionadas (con confirmación breve para evitar cancelaciones accidentales y limpiando archivos temporales `.part` asociados).
+* **Transmitir a TV (DLNA / Cast) — Corregir `unexpected end of stream` y `SetAVTransportURI (500)`:**
+  - En el cliente HTTP/SOAP usado para DLNA, evita problemas con servidores UPnP antiguos (agregando `Connection: close`, evitando `Expect: 100-continue` y ajustando timeouts).
+  - Si el video es local (de la Biblioteca), verifica que se sirva mediante un servidor HTTP local en la IP LAN del teléfono (nunca rutas `file://` o `content://`).
+  - Escapa correctamente los caracteres XML (`&` -> `&amp;`, `<`, `>`, `"`) en `CurrentURI` y `CurrentURIMetaData`, e incluye metadatos `DIDL-Lite` válidos con el `protocolInfo` correcto para televisores DLNA estrictos (como Philips).
+  - Muestra errores claros y legibles en la UI en lugar del XML SOAP crudo.
+* **Pantalla Completa Horizontal (Evitar rebote a Vertical):**
+  - Revisa la gestión de `Activity.requestedOrientation` en los reproductores (Biblioteca/LibVLC y YouTube Hub/Media3) para evitar que recomposiciones de Compose o efectos de ciclo de vida devuelvan la pantalla a vertical mientras `isFullscreen` esté activo.
+* **Notificación de Descarga en 0%:**
+  - En `MediaDownloadWorker` / notificaciones de descarga, muestra estado indeterminado (`setProgress(0, 0, true)`) con texto `"Preparando descarga..."` mientras `yt-dlp` resuelve metadatos, pasando a porcentaje real apenas inicien los bytes.
+
+#### 3. Mejoras en Navegador Web, Descargas Rápidas y Sniffer
+* **Descargas desde el Navegador Web: Clasificación Multimedia vs. "Otros" y Alta Velocidad:**
+  - Cuando se inicie una descarga directa desde el navegador web (`DownloadListener`), detecta el tipo MIME y la extensión real del archivo:
+    - Si es **Audio, Video o Imagen**, regístralo y guárdalo directamente en la **Biblioteca** (en su categoría correspondiente).
+    - Si es **cualquier otro tipo de archivo** (`.zip`, `.rar`, `.apk`, `.pdf`, documentos, etc.), regístralo y guárdalo bajo la categoría/carpeta **"Otros"** (sin mezclarlo con los reproductores de audio/video de la Biblioteca, pero visible y gestionable desde Descargas / Otros).
+  - **Optimización de velocidad de descarga:** Configura el motor de descarga directa con buffers de escritura amplios (ej. `64 KB` - `256 KB` en `BufferedOutputStream`), conexiones HTTP/2 y descarga multi-hilo por rangos (`Range: bytes=...` en 4–8 segmentos paralelos cuando el servidor soporte `Accept-Ranges: bytes`) junto con las cookies y `User-Agent` de la sesión del navegador para alcanzar la máxima velocidad posible.
+* **Persistencia del WebView (No refrescar al cambiar de pantalla):**
+  - Mantén las pestañas del `WebView` vivas en memoria al navegar entre *Inicio*, *Navegador*, *Biblioteca* y *Sniffer*, evitando que la página se recargue al volver.
+* **Espacio del Navegador Web y Compatibilidad con MiniPlayer:**
+  - Usa `Modifier.weight(1f).fillMaxWidth()` en el contenedor del `WebView` para que ocupe el 100% del espacio disponible cuando no haya música sonando y se adapte sin recortes cuando aparezca el **MiniPlayer** inferior.
+  - Añade un botón/toggle rápido en el menú del navegador para **Expandir / Pantalla completa web** (ocultando la barra superior de URL si el usuario quiere aprovechar toda la pantalla, manteniendo accesible el MiniPlayer si está activo).
+* **Bloqueador de Pre-carga / Autoplay de Videos en WebView:**
+  - Añade una opción activable en el navegador/ajustes para bloquear la carga automática de videos antes de pulsar Play (inyectando JS que fuerce `preload="none"`, pause `<video>` sin interacción del usuario y evite buffering previo hasta hacer clic).
+* **Sniffer (Filtros pulidos + Reproducción continua):**
+  - Pule los filtros del Sniffer (*Todos*, *Videos*, *Audio*, *Imágenes* y orden por tamaño/resolución).
+  - Agrega un interruptor activable (**apagado por defecto**) de **"Reproducción continua en Sniffer"** para que, al terminar un video detectado, reproduzca automáticamente el siguiente de la lista filtrada.
+
+#### 4. Nuevas Funciones y Fluidez
+* **Recortador de Video (Trim & Save):**
+  - Agrega una opción de **Recortar video** en Biblioteca/Reproductor que permita elegir inicio y fin con vista previa y guardar el recorte como archivo nuevo en la Biblioteca sin pérdida de calidad ni audio (usando `MediaExtractor` + `MediaMuxer` nativo de Android o herramientas ya integradas).
+* **Fluidez y Calidad Automática en YouTube Hub, Shorts y Music Hub:**
+  - Ajusta el buffering (`DefaultLoadControl` / pre-carga) para eliminar cortes entre pistas y videos.
+  - Añade explícitamente la opción **"Calidad automática"** en los ajustes de YouTube Hub y Shorts (junto a 1080p, 720p, 480p, 360p) usando selección adaptativa en `DefaultTrackSelector`.
+
+---
+
+## ESTADO DE IMPLEMENTACIÓN Y PENDIENTES
+
+Actualizado el 12-12-2026. Esta sección registra lo integrado y lo que aún falta; las instrucciones iniciales de análisis/plan ya fueron confirmadas antes de comenzar los cambios.
+
+### Integrado
+
+- Compartir con Plexoh: selector configurable de calidad, descarga directa en 1080p y envío a Cola de Capturas si el análisis falla o esa calidad no está disponible.
+- Cola de Capturas: manejo de enlaces compartidos y redirecciones `/share/`, con timeout de análisis ampliado.
+- Biblioteca > Descargando: selección múltiple, seleccionar/deseleccionar todo, pausar/reanudar, cancelar con confirmación y limpiar temporales propios.
+- DLNA: servidor HTTP local para archivos del dispositivo, XML/DIDL escapado, cuerpo SOAP de longitud fija, `Connection: close`, timeouts y mensajes de error legibles.
+- Notificaciones de descarga: estado indeterminado «Preparando descarga...» antes de disponer de progreso real.
+- Navegador: WebView persistente por pestaña, vista expandida, bloqueo opcional de precarga y clasificación de descargas en Imágenes, Música, Plexoh (video) y Otros.
+- Descargas directas del navegador: se conserva DownloadManager con User-Agent, Referer y cookies de la sesión; al completarse, la descarga se registra en la Biblioteca. Los archivos de Otros e Imágenes quedan seleccionables y su borrado elimina también el registro/archivo de DownloadManager.
+- Sniffer: filtros/orden por recientes, tamaño y resolución, además del ajuste de reproducción continua apagado por defecto.
+- Reproducción en pantalla completa: orientación horizontal mantenida.
+- Recortador: selección de inicio/fin, vista previa desde el inicio seleccionado y archivo nuevo con audio sin recodificación; se registra en Biblioteca y se conserva el original. Para preservar los fotogramas, el inicio puede ajustarse al fotograma clave anterior.
+- YouTube Hub/Shorts: Auto usa el manifiesto HLS adaptativo cuando la fuente lo proporciona, permitiendo que Media3 ajuste la pista según el ancho de banda; las calidades manuales siguen seleccionando streams fijos. El audio doblado conserva su stream separado y usa la selección fija.
+
+### Pendiente de integrar o cerrar
+
+- Descarga segmentada de 4–8 rangos paralelos, negociación segura de `Accept-Ranges`/`Content-Range`, buffers de escritura configurables y validación de tamaño/ETag. Actualmente las descargas directas siguen usando DownloadManager; no se implementó un motor paralelo propio.
+- Mostrar y actualizar el progreso de DownloadManager dentro de Biblioteca mientras la descarga está en curso. El registro en Biblioteca se crea al completarse; durante la transferencia, el progreso lo muestra Android.
+- Verificar en dispositivos/redes reales los cambios de calidad durante la reproducción HLS en Auto; algunas fuentes pueden no proporcionar un manifiesto adaptativo y en ese caso se usa la variante fija disponible.
+- Hacer que la vista previa del recortador se detenga automáticamente en el punto final elegido. Por ahora inicia la reproducción en el punto inicial y permite revisar el video antes de guardar.
+- Validar en dispositivos físicos el comportamiento del receptor de descargas, apertura/eliminación de URI de DownloadManager, DLNA estricto y recortes con distintos códecs y límites de fotograma clave.
+
+La compilación y las pruebas deben ejecutarse mediante GitHub Actions; no compilar localmente.

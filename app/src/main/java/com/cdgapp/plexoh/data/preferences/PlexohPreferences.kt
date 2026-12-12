@@ -49,7 +49,9 @@ data class PlexohSettingsState(
     val preferAvcCompatibility: Boolean = true,
     val castProtocolPreference: CastProtocolPreference = CastProtocolPreference.ASK_ALWAYS,
     val useLanProxyForProtectedCast: Boolean = true,
-    val enableGlobalPictureInPicture: Boolean = false
+    val enableGlobalPictureInPicture: Boolean = false,
+    val blockWebVideoPreload: Boolean = false,
+    val continuousSnifferPlayback: Boolean = false
 )
 
 @Singleton
@@ -234,6 +236,16 @@ class PlexohPreferences @Inject constructor(
         it.copy(enableGlobalPictureInPicture = enabled)
     }
 
+    fun setBlockWebVideoPreload(enabled: Boolean) = update {
+        prefs.edit().putBoolean(KEY_BLOCK_WEB_VIDEO_PRELOAD, enabled).apply()
+        it.copy(blockWebVideoPreload = enabled)
+    }
+
+    fun setContinuousSnifferPlayback(enabled: Boolean) = update {
+        prefs.edit().putBoolean(KEY_CONTINUOUS_SNIFFER_PLAYBACK, enabled).apply()
+        it.copy(continuousSnifferPlayback = enabled)
+    }
+
     fun getMusicSearchHistory(): List<String> = runCatching {
         val raw = prefs.getString(KEY_MUSIC_SEARCH_HISTORY, null) ?: return@runCatching emptyList()
         val json = JSONArray(raw)
@@ -285,6 +297,8 @@ class PlexohPreferences @Inject constructor(
             put("castProtocolPreference", current.castProtocolPreference.name)
             put("useLanProxyForProtectedCast", current.useLanProxyForProtectedCast)
             put("enableGlobalPictureInPicture", current.enableGlobalPictureInPicture)
+            put("blockWebVideoPreload", current.blockWebVideoPreload)
+            put("continuousSnifferPlayback", current.continuousSnifferPlayback)
         }
     }
 
@@ -315,6 +329,8 @@ class PlexohPreferences @Inject constructor(
         enumOrDefaultOrNull<CastProtocolPreference>(obj.optString("castProtocolPreference"))?.let(::setCastProtocolPreference)
         if (obj.has("useLanProxyForProtectedCast")) setUseLanProxyForProtectedCast(obj.optBoolean("useLanProxyForProtectedCast", true))
         if (obj.has("enableGlobalPictureInPicture")) setEnableGlobalPictureInPicture(obj.optBoolean("enableGlobalPictureInPicture", false))
+        if (obj.has("blockWebVideoPreload")) setBlockWebVideoPreload(obj.optBoolean("blockWebVideoPreload", false))
+        if (obj.has("continuousSnifferPlayback")) setContinuousSnifferPlayback(obj.optBoolean("continuousSnifferPlayback", false))
     }
 
     private fun update(block: (PlexohSettingsState) -> PlexohSettingsState) {
@@ -387,7 +403,9 @@ class PlexohPreferences @Inject constructor(
             preferAvcCompatibility = prefs.getBoolean(KEY_PREFER_AVC_COMPATIBILITY, true),
             castProtocolPreference = castProto,
             useLanProxyForProtectedCast = prefs.getBoolean(KEY_USE_LAN_PROXY_CAST, true),
-            enableGlobalPictureInPicture = prefs.getBoolean(KEY_ENABLE_GLOBAL_PIP, false)
+            enableGlobalPictureInPicture = prefs.getBoolean(KEY_ENABLE_GLOBAL_PIP, false),
+            blockWebVideoPreload = prefs.getBoolean(KEY_BLOCK_WEB_VIDEO_PRELOAD, false),
+            continuousSnifferPlayback = prefs.getBoolean(KEY_CONTINUOUS_SNIFFER_PLAYBACK, false)
         )
     }
 
@@ -435,5 +453,7 @@ class PlexohPreferences @Inject constructor(
         private const val KEY_CAST_PROTOCOL_PREF = "cast_protocol_preference"
         private const val KEY_USE_LAN_PROXY_CAST = "use_lan_proxy_for_protected_cast"
         private const val KEY_ENABLE_GLOBAL_PIP = "enable_global_picture_in_picture"
+        private const val KEY_BLOCK_WEB_VIDEO_PRELOAD = "block_web_video_preload"
+        private const val KEY_CONTINUOUS_SNIFFER_PLAYBACK = "continuous_sniffer_playback"
     }
 }
