@@ -24,6 +24,7 @@ object VideoTrimProcessor {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var processingFailure: Exception? = null
         try {
             val outputDirectory = outputFile.parentFile
                 ?: throw IOException("No se pudo determinar la carpeta de recortes.")
@@ -67,11 +68,12 @@ object VideoTrimProcessor {
             val initialSampleTime = extractor.sampleTime
             if (initialSampleTime < 0L) throw IOException("No hay fotogramas disponibles en el intervalo seleccionado.")
 
-            val maxInputSize = supportedTracks.maxOfOrNull { (trackIndex, _) ->
-                runCatching {
-                    extractor.getTrackFormat(trackIndex)
-                        .getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
-                }.getOrDefault(DEFAULT_BUFFER_SIZE)
+            val maxInputSize = supportedTracks.maxOfOrNull { (_, format) ->
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                } else {
+                    DEFAULT_BUFFER_SIZE
+                }
             } ?: DEFAULT_BUFFER_SIZE
             val buffer = ByteBuffer.allocateDirect(maxInputSize.coerceIn(DEFAULT_BUFFER_SIZE, MAX_BUFFER_SIZE))
             val bufferInfo = MediaCodec.BufferInfo()
@@ -103,12 +105,26 @@ object VideoTrimProcessor {
             }
             outputFile
         } catch (error: Exception) {
-            outputFile.delete()
+            processingFailure = error
             throw error
         } finally {
-            if (muxerStarted) muxer?.stop()
-            muxer?.release()
-            extractor.release()
+            try {
+                if (muxerStarted) muxer?.stop()
+            } catch (stopError: RuntimeException) {
+                if (processingFailure == null) {
+                    processingFailure = stopError
+                } else {
+                    processingFailure?.addSuppressed(stopError)
+                }
+            } finally {
+                try {
+                    muxer?.release()
+                } finally {
+                    extractor.release()
+                }
+            }
+            if (processingFailure != null) outputFile.delete()
+            processingFailure?.let { throw it }
         }
     }
 
