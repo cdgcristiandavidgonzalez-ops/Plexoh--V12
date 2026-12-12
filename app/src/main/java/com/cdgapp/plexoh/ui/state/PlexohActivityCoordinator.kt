@@ -30,6 +30,7 @@ data class ActiveVideoRequest(
     val headers: Map<String, String> = emptyMap(),
     val playlist: List<LibraryItem> = emptyList(),
     val allowExternalShare: Boolean = true,
+    val initialPositionMs: Long = 0L,
     val onDismiss: () -> Unit,
     val onError: (String) -> Unit,
     val onCastClick: ((LibraryItem) -> Unit)? = null

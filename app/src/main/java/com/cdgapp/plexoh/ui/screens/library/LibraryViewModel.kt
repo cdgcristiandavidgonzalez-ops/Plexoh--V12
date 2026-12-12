@@ -2,6 +2,7 @@ package com.cdgapp.plexoh.ui.screens.library
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import androidx.annotation.OptIn
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
@@ -12,6 +13,7 @@ import com.cdgapp.plexoh.data.local.WatchLaterDao
 import com.cdgapp.plexoh.data.local.WatchLaterEntity
 import com.cdgapp.plexoh.data.playback.MusicPlaybackController
 import com.cdgapp.plexoh.data.playback.MusicPlaybackSourceKind
+import com.cdgapp.plexoh.data.playback.VideoTrimProcessor
 import com.cdgapp.plexoh.data.preferences.PlexohPreferences
 import com.cdgapp.plexoh.domain.contracts.LibraryRepository
 import com.cdgapp.plexoh.domain.model.BiometricLockMode
@@ -31,6 +33,7 @@ import com.cdgapp.plexoh.ui.state.PlexohActivityCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import java.util.UUID
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -336,6 +339,42 @@ class LibraryViewModel @OptIn(UnstableApi::class) @Inject constructor(
     fun cancelSelectedDownloads(downloadIds: Collection<String>) {
         downloadIds.forEach(::cancelDownload)
         clearDownloadSelection()
+    }
+
+    fun trimVideo(context: Context, item: LibraryItem, startTimeMs: Long, endTimeMs: Long) {
+        viewModelScope.launch {
+            try {
+                val sourcePath = item.filePath.trim()
+                require(sourcePath.isNotBlank()) { "No se encontró la ruta del video." }
+                val sourceUri = Uri.parse(sourcePath).let { uri ->
+                    if (uri.scheme.isNullOrBlank()) Uri.fromFile(File(sourcePath)) else uri
+                }
+                val outputRoot = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: context.filesDir
+                val outputDirectory = File(outputRoot, "Plexoh/Recortes")
+                val safeTitle = item.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(100)
+                val output = File(outputDirectory, "${safeTitle}_${System.currentTimeMillis()}.mp4")
+                val trimmed = VideoTrimProcessor.trim(
+                    context = context.applicationContext,
+                    sourceUri = sourceUri,
+                    outputFile = output,
+                    startTimeMs = startTimeMs,
+                    endTimeMs = endTimeMs
+                )
+                libraryRepository.registerCompletedFile(
+                    title = "${item.title} (recortado)",
+                    filePath = trimmed.absolutePath,
+                    sourceUrl = item.sourceUrl,
+                    category = MediaCategory.VIDEO,
+                    durationSeconds = ((endTimeMs - startTimeMs) / 1_000L).coerceAtLeast(1L)
+                )
+                _libraryFeedback.value = "Recorte guardado en la Biblioteca."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _libraryFeedback.value = error.message ?: "No se pudo recortar el video."
+            }
+        }
     }
 
     fun verifyStorage(pruneMissing: Boolean = false) {

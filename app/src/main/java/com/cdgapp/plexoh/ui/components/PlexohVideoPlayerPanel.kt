@@ -99,6 +99,7 @@ internal fun PlexohVideoPlayerPanel(
     onActiveItemChanged: (LibraryItem) -> Unit,
     onError: (String) -> Unit,
     resolveUri: (LibraryItem) -> Uri,
+    initialPositionMs: Long = 0L,
     onCodecFallbackToLibVlc: (Long) -> Unit = {},
     isFullscreen: Boolean = false,
     fillScreenZoom: Boolean = false,
@@ -260,7 +261,7 @@ internal fun PlexohVideoPlayerPanel(
         }
     }
 
-    LaunchedEffect(items, initialIndex) {
+    LaunchedEffect(items, initialIndex, initialPositionMs) {
         videoWidth = 0
         videoHeight = 0
         val resolvedResult = withContext(Dispatchers.IO) {
@@ -325,7 +326,7 @@ internal fun PlexohVideoPlayerPanel(
         val safeStartIndex = targetItemId
             ?.let { targetId -> mediaItems.indexOfFirst { it.mediaId == targetId }.takeIf { it >= 0 } }
             ?: initialIndex.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
-        exoPlayer.setMediaItems(mediaItems, safeStartIndex, 0L)
+        exoPlayer.setMediaItems(mediaItems, safeStartIndex, initialPositionMs.coerceAtLeast(0L))
         exoPlayer.prepare()
     }
 

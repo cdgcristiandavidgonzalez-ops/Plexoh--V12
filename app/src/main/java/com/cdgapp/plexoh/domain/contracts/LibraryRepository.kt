@@ -8,6 +8,7 @@ import com.cdgapp.plexoh.domain.model.BulkQualityOption
 import com.cdgapp.plexoh.domain.model.DownloadProgress
 import com.cdgapp.plexoh.domain.model.DuplicateMediaMatch
 import com.cdgapp.plexoh.domain.model.LibraryItem
+import com.cdgapp.plexoh.domain.model.MediaCategory
 import com.cdgapp.plexoh.domain.model.MediaFormatOption
 import com.cdgapp.plexoh.domain.model.StorageSyncResult
 import com.cdgapp.plexoh.domain.model.ThumbnailRegenerationResult
@@ -29,6 +30,14 @@ interface LibraryRepository {
         headers: Map<String, String> = emptyMap(),
         secondarySourceUrl: String? = null,
         thumbnailUrl: String? = null
+    )
+
+    suspend fun registerCompletedFile(
+        title: String,
+        filePath: String,
+        sourceUrl: String,
+        category: MediaCategory,
+        durationSeconds: Long = 0L
     )
 
     suspend fun enqueueBulkBatch(

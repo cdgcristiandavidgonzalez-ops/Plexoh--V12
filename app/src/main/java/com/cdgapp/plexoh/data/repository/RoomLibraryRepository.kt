@@ -102,6 +102,39 @@ class RoomLibraryRepository @Inject constructor(
         }
     }
 
+    override suspend fun registerCompletedFile(
+        title: String,
+        filePath: String,
+        sourceUrl: String,
+        category: MediaCategory,
+        durationSeconds: Long
+    ) = withContext(Dispatchers.IO) {
+        val file = File(filePath).canonicalFile
+        require(file.isFile) { "El archivo final no existe y no se puede añadir a la Biblioteca." }
+        val format = file.extension.ifBlank { "bin" }
+        downloadDao.upsert(
+            DownloadItemEntity(
+                id = UUID.randomUUID().toString(),
+                sourceUrl = SocialUrlNormalizer.normalize(sourceUrl).ifBlank { file.toURI().toString() },
+                title = title.ifBlank { file.nameWithoutExtension },
+                localFilePath = file.absolutePath,
+                format = format,
+                resolution = if (category == MediaCategory.VIDEO) "Local" else format.uppercase(Locale.US),
+                sizeBytes = file.length(),
+                category = when (category) {
+                    MediaCategory.AUDIO -> "MUSIC"
+                    MediaCategory.OTHER -> "OTHER"
+                    else -> "VIDEO"
+                },
+                status = MediaDownloadWorker.STATUS_COMPLETED,
+                progress = 100,
+                outputDirectory = file.parent,
+                platform = "LOCAL",
+                durationSeconds = durationSeconds.coerceAtLeast(0L)
+            )
+        )
+    }
+
     override suspend fun findAlreadyDownloadedUrls(urls: List<String>): Set<String> = withContext(Dispatchers.IO) {
         if (urls.isEmpty()) return@withContext emptySet()
         val normalizedInputs = urls.map { SocialUrlNormalizer.normalize(it) }.filter { it.isNotBlank() }

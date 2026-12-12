@@ -471,6 +471,7 @@ internal fun LibraryItemCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit = onClick,
     onCast: () -> Unit = {},
+    onTrim: () -> Unit = {},
     selectionMode: Boolean = false,
     selected: Boolean = false
 ) {
@@ -602,6 +603,18 @@ internal fun LibraryItemCard(
                     colors = CheckboxDefaults.colors(checkedColor = PlexohColors.ElectricCyan)
                 )
             } else {
+                if (item.isFileAvailable && LibraryFilterHelpers.isVideoItem(item)) {
+                    IconButton(
+                        onClick = onTrim,
+                        modifier = Modifier.testTag("library_item_trim_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCut,
+                            contentDescription = "Recortar video",
+                            tint = PlexohColors.ElectricCyan
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onCast,
                     enabled = item.isFileAvailable && LibraryFilterHelpers.isVideoItem(item),
