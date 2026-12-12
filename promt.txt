@@ -83,13 +83,13 @@ Actualizado el 12-12-2026. Esta sección registra lo integrado y lo que aún fal
 - Sniffer: filtros/orden por recientes, tamaño y resolución, además del ajuste de reproducción continua apagado por defecto.
 - Reproducción en pantalla completa: orientación horizontal mantenida.
 - Recortador: selección de inicio/fin, vista previa desde el inicio seleccionado y archivo nuevo con audio sin recodificación; se registra en Biblioteca y se conserva el original. Para preservar los fotogramas, el inicio puede ajustarse al fotograma clave anterior.
-- YouTube Hub/Shorts: opción Auto y calidades 1080p/720p/480p/360p disponibles en los ajustes; el reproductor ya usa buffering y pre-carga.
+- YouTube Hub/Shorts: Auto usa el manifiesto HLS adaptativo cuando la fuente lo proporciona, permitiendo que Media3 ajuste la pista según el ancho de banda; las calidades manuales siguen seleccionando streams fijos. El audio doblado conserva su stream separado y usa la selección fija.
 
 ### Pendiente de integrar o cerrar
 
 - Descarga segmentada de 4–8 rangos paralelos, negociación segura de `Accept-Ranges`/`Content-Range`, buffers de escritura configurables y validación de tamaño/ETag. Actualmente las descargas directas siguen usando DownloadManager; no se implementó un motor paralelo propio.
 - Mostrar y actualizar el progreso de DownloadManager dentro de Biblioteca mientras la descarga está en curso. El registro en Biblioteca se crea al completarse; durante la transferencia, el progreso lo muestra Android.
-- Confirmar/implementar adaptación real de calidad de reproducción según ancho de banda en YouTube Hub y Shorts. La opción Auto existe, pero no equivale por sí sola a adaptación dinámica de calidad.
+- Verificar en dispositivos/redes reales los cambios de calidad durante la reproducción HLS en Auto; algunas fuentes pueden no proporcionar un manifiesto adaptativo y en ese caso se usa la variante fija disponible.
 - Hacer que la vista previa del recortador se detenga automáticamente en el punto final elegido. Por ahora inicia la reproducción en el punto inicial y permite revisar el video antes de guardar.
 - Validar en dispositivos físicos el comportamiento del receptor de descargas, apertura/eliminación de URI de DownloadManager, DLNA estricto y recortes con distintos códecs y límites de fotograma clave.
 

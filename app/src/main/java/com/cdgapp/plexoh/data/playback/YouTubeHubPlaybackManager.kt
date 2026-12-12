@@ -1111,6 +1111,12 @@ class YouTubeHubPlaybackManager @Inject constructor(
         return MediaItem.Builder()
             .setMediaId(sourceUrl)
             .setUri(videoUrl)
+            .setMimeType(
+                MimeTypes.APPLICATION_M3U8.takeIf {
+                    videoUrl.contains(".m3u8", ignoreCase = true) ||
+                        videoUrl.contains("/manifest/hls", ignoreCase = true)
+                }
+            )
             .setMediaMetadata(metadata)
             .apply {
                 if (subtitleConfigs.isNotEmpty()) {

@@ -1165,6 +1165,13 @@ class ShortsViewModel @Inject constructor(
         val preferAvc = shouldPreferAvcPlayback()
         val activeAudio = resolveActiveAudioTrack(item.sourceUrl, sources, state)
         val isNonOriginalAudio = activeAudio != null && !activeAudio.isOriginal
+        val adaptiveVideoUrl = sources.adaptiveVideoUrl.takeIf {
+            shouldUseAdaptiveYouTubePlayback(
+                quality = state.hubSettings.playbackQuality,
+                adaptiveVideoUrl = it,
+                isNonOriginalAudio = isNonOriginalAudio
+            )
+        }
         val variant = if (isShortsMode) {
             state.selectedShortVariants[item.sourceUrl]
                 ?: preferredYouTubeVariant(
@@ -1197,12 +1204,14 @@ class ShortsViewModel @Inject constructor(
             variant?.videoOnlyUrl
         }
         val videoOnlyCandidate = variantVideoOnlyUrl ?: closestVideoOnlyUrl ?: sources.videoUrl.takeIf { sources.videoOnly }
-        val useSeparateVideoOnly = if (isNonOriginalAudio) {
+        val useSeparateVideoOnly = if (adaptiveVideoUrl != null) {
+            false
+        } else if (isNonOriginalAudio) {
             videoOnlyCandidate != null
         } else {
             variant?.videoOnly ?: sources.videoOnly
         }
-        val videoUrl = if (useSeparateVideoOnly) {
+        val videoUrl = adaptiveVideoUrl ?: if (useSeparateVideoOnly) {
             videoOnlyCandidate ?: variant?.videoUrl ?: sources.videoUrl
         } else {
             variant?.videoUrl ?: sources.videoUrl
@@ -1214,7 +1223,9 @@ class ShortsViewModel @Inject constructor(
         }
         val defaultHeaders = sources.httpHeaders.takeIf { it.isNotEmpty() }
             ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
-        val videoHeaders = if (useSeparateVideoOnly) {
+        val videoHeaders = if (adaptiveVideoUrl != null) {
+            sources.adaptiveVideoHeaders
+        } else if (useSeparateVideoOnly) {
             when {
                 variantVideoOnlyUrl != null -> variant?.videoOnlyHttpHeaders
                 closestVideoOnlyUrl != null -> closestVideoOnlyVariant?.videoOnlyHttpHeaders
@@ -1580,6 +1591,13 @@ class ShortsViewModel @Inject constructor(
         val preferAvc = shouldPreferAvcPlayback()
         val activeAudio = resolveActiveAudioTrack(item.sourceUrl, sources, state)
         val isNonOriginalAudio = activeAudio != null && !activeAudio.isOriginal
+        val adaptiveVideoUrl = sources.adaptiveVideoUrl.takeIf {
+            shouldUseAdaptiveYouTubePlayback(
+                quality = state.hubSettings.playbackQuality,
+                adaptiveVideoUrl = it,
+                isNonOriginalAudio = isNonOriginalAudio
+            )
+        }
         val targetHeight = variant?.height ?: 720
         val avcVideoOnlyPool = sources.availableVariants.filter { it.videoOnlyUrl != null && it.videoOnlyIsAvc }
         val videoOnlyPool = if (preferAvc && avcVideoOnlyPool.isNotEmpty()) {
@@ -1598,12 +1616,14 @@ class ShortsViewModel @Inject constructor(
         val videoOnlyCandidateUrl = variantVideoOnlyUrl
             ?: closestVideoOnlyUrl
             ?: sources.videoUrl.takeIf { sources.videoOnly }
-        val useSeparateVideoOnly = if (isNonOriginalAudio) {
+        val useSeparateVideoOnly = if (adaptiveVideoUrl != null) {
+            false
+        } else if (isNonOriginalAudio) {
             videoOnlyCandidateUrl != null
         } else {
             variant?.videoOnly ?: sources.videoOnly
         }
-        val finalVideoUrl = if (useSeparateVideoOnly) {
+        val finalVideoUrl = adaptiveVideoUrl ?: if (useSeparateVideoOnly) {
             videoOnlyCandidateUrl ?: variant?.videoUrl ?: sources.videoUrl
         } else {
             variant?.videoUrl ?: sources.videoUrl
@@ -1615,7 +1635,9 @@ class ShortsViewModel @Inject constructor(
         }
         val defaultHeaders = sources.httpHeaders.takeIf { it.isNotEmpty() }
             ?: PlexohMediaCache.YOUTUBE_PLAYBACK_HEADERS
-        val finalVideoHeaders = if (useSeparateVideoOnly && videoOnlyCandidateUrl != null) {
+        val finalVideoHeaders = if (adaptiveVideoUrl != null) {
+            sources.adaptiveVideoHeaders.takeIf { it.isNotEmpty() } ?: defaultHeaders
+        } else if (useSeparateVideoOnly && videoOnlyCandidateUrl != null) {
             when {
                 variantVideoOnlyUrl != null -> variant?.videoOnlyHttpHeaders
                 closestVideoOnlyUrl != null -> closestVideoOnlyVariant?.videoOnlyHttpHeaders
@@ -2075,6 +2097,7 @@ internal fun preferredYouTubeVariant(
     } else {
         emptyList()
     }
+
     val candidatePool = avcPool.ifEmpty { eligible }
     if (preferMuxedForInstantStart && (quality == YouTubeHubQuality.AUTO || maximumHeight <= 720)) {
         val instantComparator = compareBy<YouTubeVideoVariant> { it.height }
@@ -2100,3 +2123,11 @@ internal fun preferredYouTubeVariant(
     return candidatePool.maxWithOrNull(comparator)
         ?: variants.minByOrNull { it.height }
 }
+
+internal fun shouldUseAdaptiveYouTubePlayback(
+    quality: YouTubeHubQuality,
+    adaptiveVideoUrl: String?,
+    isNonOriginalAudio: Boolean
+): Boolean = quality == YouTubeHubQuality.AUTO &&
+    !adaptiveVideoUrl.isNullOrBlank() &&
+    !isNonOriginalAudio
